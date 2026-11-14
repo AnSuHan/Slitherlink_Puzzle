@@ -142,7 +142,7 @@ class SquareProvider with ChangeNotifier {
       return;
     }
     while(_isUpdating != 0) {
-      Future.delayed(const Duration(milliseconds: 50));
+      await Future.delayed(const Duration(milliseconds: 50));
       //print("wait in check : $_isUpdating");
     }
     submit = await readSquare.readSubmit(puzzle);
@@ -322,7 +322,7 @@ class SquareProvider with ChangeNotifier {
     List<List<dynamic>> rtValue = [];
 
     while(_isUpdating != 0) {
-      Future.delayed(const Duration(milliseconds: 50));
+      await Future.delayed(const Duration(milliseconds: 50));
       //print("wait in check : $_isUpdating");
     }
     submit = await readSquare.readSubmit(puzzle);

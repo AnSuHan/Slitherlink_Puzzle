@@ -5,15 +5,17 @@ if (dart.library.html) '../Platform/ExtractDataWeb.dart'; // 조건부 import
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 
 class UserInfo {
-  static bool isDebug = true;
+  // 디버그 전용 기능은 빌드 모드를 따른다 (릴리스 빌드에서는 항상 꺼짐)
+  static bool isDebug = kDebugMode;
   static Map<String, bool> debugMode = {
     "Answer_showCycle" : false,
-    "use_KeyInput" : true,
+    "use_KeyInput" : kDebugMode,
     "enable_extract" : false,
-    "debug_snackBar" : true,
-    "loadTestAnswer" : true,      //class Answer - getTestSquare()
+    "debug_snackBar" : kDebugMode,
+    "loadTestAnswer" : kDebugMode,      //class Answer - getTestSquare()
     "howToPlay_followSteps" : true,
     "print_isUpdating" : false,
     "print_methodName" : false,
@@ -44,11 +46,22 @@ class UserInfo {
 
     if(user != null) {
       authState = true;
-      // Fetch the document for the current user
-      DocumentSnapshot snapshot = await db.collection("users").doc(user.email).get();
+      // Fetch the document for the current user.
+      // 오프라인/권한 오류/응답 지연으로 실패해도 앱 시작(Splash)이 막히면 안 되므로
+      // 예외를 삼키고 현재 메모리 값으로 계속 진행한다. (완료 횟수는
+      // incrementCompleted 가 서버 측 increment 로 기록하므로 덮어쓰지 않는다)
+      DocumentSnapshot? snapshot;
+      try {
+        snapshot = await db.collection("users").doc(user.email).get()
+            .timeout(const Duration(seconds: 8));
+      } catch (e) {
+        // ignore: avoid_print
+        print('UserInfo.init remote load failed: $e');
+      }
 
-      // Check if the document exists
-      if (snapshot.exists) {
+      if (snapshot == null) {
+        // 원격 로드 실패: 기존 값 유지
+      } else if (snapshot.exists) {
         Map<String, dynamic>? data = snapshot.data() as Map<String, dynamic>?;
         if (data != null && data.containsKey('progress')) {
           Map<String, dynamic> instProgress = data['progress'];
@@ -123,7 +136,23 @@ class UserInfo {
       category = "${token[0]}_${token[1]}"; // e.g. "square_small"
     }
     completed[category] = (completed[category] ?? 0) + 1;
-    saveCompleted();
+
+    final User? user = authState ? FirebaseAuth.instance.currentUser : null;
+    if (user != null) {
+      // 로그인 상태: 메모리 값 전체를 덮어쓰지 않고 해당 항목만 서버에서 +1.
+      // 시작 시 원격 로드에 실패해 메모리 값이 0 부터 시작했더라도 서버에
+      // 쌓여 있던 완료 횟수를 잃지 않는다.
+      FirebaseFirestore.instance
+          .collection("users")
+          .doc(user.email)
+          .set({"completed": {category: FieldValue.increment(1)}}, SetOptions(merge: true))
+          .catchError((e) {
+        // ignore: avoid_print
+        print('incrementCompleted remote failed: $e');
+      });
+    } else {
+      saveCompleted();
+    }
   }
 
   static Future<void> saveCompleted() async {
