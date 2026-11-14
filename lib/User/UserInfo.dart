@@ -7,6 +7,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 
+import 'AccountFlow.dart';
+
 class UserInfo {
   // 디버그 전용 기능은 빌드 모드를 따른다 (릴리스 빌드에서는 항상 꺼짐)
   static bool isDebug = kDebugMode;
@@ -62,26 +64,53 @@ class UserInfo {
 
       if (snapshot == null) {
         // 원격 로드 실패: 기존 값 유지
-      } else if (snapshot.exists) {
-        Map<String, dynamic>? data = snapshot.data() as Map<String, dynamic>?;
-        if (data != null && data.containsKey('progress')) {
-          Map<String, dynamic> instProgress = data['progress'];
-          int squareSmall = instProgress['square_small'] ?? 0;
-          int triangleSmall = instProgress['triangle_small'] ?? 0;
-          progress["square_small"] = squareSmall;
-          progress["triangle_small"] = triangleSmall;
+      } else {
+        Map<String, dynamic>? data =
+            snapshot.exists ? snapshot.data() as Map<String, dynamic>? : null;
+        if (data != null && data['progress'] is Map) {
+          Map<String, dynamic> instProgress = Map<String, dynamic>.from(data['progress']);
+          progress["square_small"] = (instProgress['square_small'] as num?)?.toInt() ?? 0;
+          progress["triangle_small"] = (instProgress['triangle_small'] as num?)?.toInt() ?? 0;
         } else {
           progress = {"square_small": 0, "triangle_small": 0};
         }
-        if (data != null && data.containsKey('completed') && data['completed'] is Map) {
+        Map<String, int> remoteCompleted = {};
+        if (data != null && data['completed'] is Map) {
           Map<String, dynamic> instCompleted = Map<String, dynamic>.from(data['completed']);
-          completed = instCompleted.map((k, v) => MapEntry(k, (v as num).toInt()));
-        } else {
-          completed = {};
+          remoteCompleted = instCompleted.map((k, v) => MapEntry(k, (v as num).toInt()));
         }
-      } else {
-        progress = {"square_small": 0, "triangle_small": 0};
-        completed = {};
+
+        // 가입은 됐는데 문서 생성이 실패했던 계정 복구: 문서가 없으면 만들고,
+        // 계정으로 옮기지 못한 로컬 완료 이력이 남아 있으면 함께 반영한다.
+        final plan = planUserDocSync(
+          exists: snapshot.exists,
+          remoteCompleted: remoteCompleted,
+          pendingLocal: await _readLocalCompleted(),
+        );
+        completed = plan.completed;
+        // 캐시에서 온 "문서 없음" 은 믿지 않는다 (서버 문서를 덮어쓸 수 있음)
+        final bool canCreate = !snapshot.metadata.isFromCache;
+        if (plan.needsWrite && (!plan.createDoc || canCreate)) {
+          try {
+            final ref = db.collection("users").doc(user.email);
+            if (plan.createDoc) {
+              await ref.set(buildUserDoc(user.email, plan.completed))
+                  .timeout(const Duration(seconds: 8));
+            } else {
+              await ref.set({
+                "completed": {
+                  for (final e in plan.increments.entries)
+                    e.key: FieldValue.increment(e.value),
+                },
+              }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
+            }
+            await clearLocalCompleted();
+          } catch (e) {
+            // 실패하면 로컬 이력을 남겨 두고 다음 실행 때 다시 시도한다
+            // ignore: avoid_print
+            print('UserInfo.init user doc sync failed: $e');
+          }
+        }
       }
     } else {
       // 로그아웃 상태: 로컬에서만 완료 이력 로드
@@ -178,12 +207,18 @@ class UserInfo {
   }
 
   static Future<void> loadCompleted() async {
-    String? data = await ExtractData().getDataFromLocal("completed");
-    if (data != null) {
-      Map<String, dynamic> map = jsonDecode(data);
-      completed = map.map((k, v) => MapEntry(k, (v as num).toInt()));
-    } else {
-      completed = {};
+    completed = await _readLocalCompleted() ?? {};
+  }
+
+  /// 로컬에 저장된 완료 이력. 없거나 읽을 수 없으면 null.
+  static Future<Map<String, int>?> _readLocalCompleted() async {
+    try {
+      final data = await ExtractData().getDataFromLocal("completed");
+      if (data == null) return null;
+      Map<String, dynamic> map = jsonDecode(data.toString());
+      return map.map((k, v) => MapEntry(k, (v as num).toInt()));
+    } catch (_) {
+      return null;
     }
   }
 

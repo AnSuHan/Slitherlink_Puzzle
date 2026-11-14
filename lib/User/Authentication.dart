@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import 'AccountFlow.dart';
 import 'UserInfo.dart';
 
 /// 10 : 이메일 or 비밀번호 비어 있음
@@ -79,10 +80,19 @@ class Authentication {
         email: email,
         password: password,
       );
-      await makeDB(initialCompleted: migrating);
-      // 로컬 저장본은 비워서 다음 비로그인 세션에 잔존하지 않도록 함
-      await UserInfo.clearLocalCompleted();
+      // 여기부터는 계정이 이미 만들어진 상태다. 문서 생성이 실패해도 가입 자체는
+      // 성공으로 처리한다 (실패로 돌려보내면 재시도 시 "이미 가입된 이메일" 이 되어
+      // 복구할 길이 없다). 로컬 완료 이력은 지우지 않고 남겨 두면 UserInfo.init 이
+      // 지금 또는 다음 실행 때 문서를 만들면서 계정으로 옮긴다.
       UserInfo.authState = true;
+      try {
+        await makeDB(initialCompleted: migrating).timeout(const Duration(seconds: 10));
+        // 로컬 저장본은 비워서 다음 비로그인 세션에 잔존하지 않도록 함
+        await UserInfo.clearLocalCompleted();
+      } catch (e) {
+        // ignore: avoid_print
+        print('signUpEmail makeDB failed (will retry on init): $e');
+      }
       await UserInfo.init();
       return 0;
     } catch (e) {
@@ -172,15 +182,21 @@ class Authentication {
         lastErrorMessage = '로그인된 계정이 없습니다.';
         return 400;
       }
-      // Firestore 문서 먼저 삭제
-      try {
-        await deleteDB();
-      } catch (e) {
-        // ignore: avoid_print
-        print('deleteDB during withdraw failed: $e');
-      }
-      // Firebase 계정 삭제
-      await user.delete();
+      // 문서 백업 → 문서 삭제 → 계정 삭제. 계정 삭제가 실패하면 문서를 되살린다.
+      // (규칙상 문서는 로그인한 본인만 지울 수 있어 계정보다 먼저 지워야 한다)
+      final docRef = FirebaseFirestore.instance.collection("users").doc(user.email);
+      await runWithdraw(
+        // 서버에서 직접 읽는다: 오프라인이면 여기서 바로 실패해 아무것도 지우지 않는다
+        readDoc: () async {
+          final snapshot = await docRef
+              .get(const GetOptions(source: Source.server))
+              .timeout(const Duration(seconds: 10));
+          return snapshot.exists ? snapshot.data() : null;
+        },
+        deleteDoc: () => docRef.delete().timeout(const Duration(seconds: 10)),
+        deleteAccount: () => user.delete(),
+        restoreDoc: (data) => docRef.set(data).timeout(const Duration(seconds: 10)),
+      );
       // 로컬 상태 정리
       UserInfo.authState = false;
       UserInfo.completed = {};
@@ -190,11 +206,16 @@ class Authentication {
         await FirebaseAuth.instance.signOut();
       } catch (_) {}
       return 0;
+    } on WithdrawDataException catch (e) {
+      // ignore: avoid_print
+      print('withdrawEmail data step failed: $e');
+      lastErrorMessage = '탈퇴를 완료하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해주세요. (계정과 기록은 그대로입니다)';
+      return 400;
     } on FirebaseAuthException catch (e) {
       // ignore: avoid_print
       print('withdrawEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'requires-recent-login') {
-        lastErrorMessage = '보안을 위해 최근 로그인이 필요합니다. 로그아웃 후 다시 로그인한 뒤 탈퇴를 시도해주세요.';
+        lastErrorMessage = '보안을 위해 최근 로그인이 필요합니다. 로그아웃 후 다시 로그인한 뒤 탈퇴를 시도해주세요. (계정과 기록은 그대로입니다)';
       } else {
         lastErrorMessage = _mapAuthError(e);
       }
@@ -275,49 +296,10 @@ class Authentication {
     FirebaseFirestore db = FirebaseFirestore.instance;
     User user = FirebaseAuth.instance.currentUser!;
 
-    final account = <String, dynamic> {
-      "email": user.email,
-    };
-
-    final progress = <String, dynamic> {
-      "square_small": 0,
-      "triangle_small": 0,
-    };
-
-    final userData = {
-      "account": account,
-      "progress": progress,
-      "completed": initialCompleted ?? <String, int>{},
-    };
+    final userData = buildUserDoc(user.email, initialCompleted ?? <String, int>{});
 
     await db.collection("users").doc(user.email).set(userData).then((_) =>
         // ignore: avoid_print
         print('DocumentSnapshot added with ID: ${user.email}'));
-  }
-
-  Future<int> deleteDB() async {
-    try {
-      User? user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        FirebaseFirestore db = FirebaseFirestore.instance;
-
-        await db.collection("users").doc(user.email).delete().then((_) {
-          // ignore: avoid_print
-          print("User document with email ${user.email} deleted from Firestore.");
-        }).catchError((error) {
-          // ignore: avoid_print
-          print("Failed to delete user document: $error");
-          throw Exception("Failed to delete user document");
-        });
-
-        return 0;
-      }
-    } catch (e) {
-      // ignore: avoid_print
-      print("Error during withdrawal: $e");
-      throw Exception("Database deletion failed");
-    }
-
-    return 400;
   }
 }
