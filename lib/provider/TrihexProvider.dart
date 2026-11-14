@@ -347,6 +347,9 @@ class TrihexProvider with ChangeNotifier {
   /// Apply a tap. Handles chain colour merging, then runs the constraint
   /// fixed-point and the completion check.
   Future<void> updateEdge(int edgeId, int value) async {
+    // 힌트 표시(-3/-5)는 다음 입력에서 사라진다. 남겨 두면 제약 전파가 그 변을
+    // "그을 수 없는 변" 으로 취급한다.
+    _clearHintMarks();
     _undoStack.add(_snapshot());
     _redoStack.clear();
 
@@ -952,19 +955,150 @@ class TrihexProvider with ChangeNotifier {
 
   /// Highlight one missing answer edge with -3 so the painter can flash it,
   /// and stash its canvas position for the scene to pan to.
+  // --- 힌트 ----------------------------------------------------------------
+  // 힌트는 저장된 정답이 아니라 "지금 그려 둔 선에서 이어지는 풀이" 를 기준으로
+  // 한다. 단서를 가린 퍼즐은 해가 여러 개일 수 있어, 정답 기준 힌트는 다른
+  // 올바른 풀이로 가던 플레이어에게 지금 선들과 충돌하는 변을 알려 주었다.
+
+  static const int _hintSolved = 0;
+  static const int _hintUnsolvable = 1;
+  static const int _hintInconclusive = 2;
+  int _hintSearchStatus = _hintInconclusive;
+
+  /// 잘못된 선(-5)으로 표시한 변의 원래 값. edge id → 원래 값.
+  final Map<int, int> _wrongHintRestore = {};
+
+  /// 현재 보드 상태에서 출발해 (그어 둔 선과 X 표시를 그대로 둔 채) 풀이를 하나
+  /// 찾는다. 찾으면 그 풀이의 edgeState 사본을, 못 찾으면 null 을 돌려주고 결과는
+  /// [_hintSearchStatus] 에 남긴다. 보드는 호출 전 상태로 되돌린다.
+  ///
+  /// 탐색 도중 화면이 다시 그려지거나 입력이 끼어들면 안 되므로 UI 에 양보하지
+  /// 않고 짧은 시간 예산 안에서 동기로 돈다.
+  Map<int, int>? _searchSolutionFromCurrent(Duration budget) {
+    final sw = Stopwatch()..start();
+    final outer = _snapshot();
+    final List<List<dynamic>> stack = []; // [snapshot(Map), edgeId]
+    Map<int, int>? solution;
+    _hintSearchStatus = _hintUnsolvable;
+    int noProg = 0;
+    while (true) {
+      if (noProg > 3000 || sw.elapsed > budget) {
+        _hintSearchStatus = _hintInconclusive;
+        break;
+      }
+      _propagateDirect();
+      if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
+        if (stack.isEmpty) break;
+        final f = stack.removeLast();
+        _restore(f[0] as Map<int, int>);
+        edgeState[f[1] as int] = -1;
+        continue;
+      }
+      if (_isPuzzleSolvedLocal()) {
+        solution = _snapshot();
+        _hintSearchStatus = _hintSolved;
+        break;
+      }
+      final int? draw = _findForcedDrawByContradiction();
+      if (draw != null) {
+        edgeState[draw] = 1;
+        noProg = 0;
+        continue;
+      }
+      final int? dis = _findForcedDisableByContradiction();
+      if (dis != null) {
+        edgeState[dis] = -1;
+        noProg = 0;
+        continue;
+      }
+      final int? guess = _pickHighestImpactGuess();
+      if (guess == null) {
+        if (stack.isEmpty) break;
+        final f = stack.removeLast();
+        _restore(f[0] as Map<int, int>);
+        edgeState[f[1] as int] = -1;
+        continue;
+      }
+      stack.add([_snapshot(), guess]);
+      edgeState[guess] = 1;
+      noProg++;
+    }
+    _restore(outer);
+    return solution;
+  }
+
+  void _markHintEdge(int e) {
+    edgeState[e] = -3;
+    _hintCanvasPos = _edgeMidpoint(e);
+    notifyListeners();
+  }
+
+  /// 그어 둔 변을 "잘못된 선" 으로 깜빡이게 한다. 원래 값(색)은 기억해 두었다가
+  /// 힌트가 사라질 때 되돌린다.
+  void _markWrongEdge(int e) {
+    _wrongHintRestore[e] = edgeValue(e);
+    edgeState[e] = -5;
+    _hintCanvasPos = _edgeMidpoint(e);
+    notifyListeners();
+  }
+
   Future<void> showHint(BuildContext context) async {
-    for (final e in puzzle.activeEdges) {
-      final v = edgeValue(e);
-      if (v <= 0) {
-        edgeState[e] = -3;
-        _hintCanvasPos = _edgeMidpoint(e);
-        notifyListeners();
+    _clearHintMarks();
+    if (_allEdges.isEmpty) return;
+
+    // 1) 지금 선들에서 이어지는 풀이가 있으면, 그 풀이에서 아직 안 그은 변을 알려 준다.
+    final solution =
+        _searchSolutionFromCurrent(const Duration(milliseconds: 600));
+    if (solution != null) {
+      for (final e in _allEdges) {
+        if ((solution[e] ?? 0) >= 1 && edgeValue(e) < 1) {
+          _markHintEdge(e);
+          return;
+        }
+      }
+      return; // 이미 완성된 상태
+    }
+
+    // 2) 지금 선들로는 풀 수 없다 → 저장된 정답에 없는 그어 둔 변을 잘못된 선으로 표시.
+    if (_hintSearchStatus == _hintUnsolvable) {
+      for (final e in _allEdges) {
+        if (edgeValue(e) >= 1 && !puzzle.activeEdges.contains(e)) {
+          _markWrongEdge(e);
+          return;
+        }
+      }
+    }
+
+    // 3) 시간 안에 결론을 못 냈거나(큰 보드), 그어 둔 변은 모두 정답에 있는데
+    //    X 표시 때문에 막힌 경우: 논리적으로 확정되는 변을 먼저, 없으면 저장된
+    //    정답의 변을 알려 준다. 정답의 변은 아직 미정(0)인 것을 우선한다.
+    if (_isStateConsistent() && !_hasInconsistentLoopTopology()) {
+      final int? forced = _findForcedDrawByContradiction();
+      if (forced != null) {
+        _markHintEdge(forced);
+        return;
+      }
+    }
+    for (final bool undecidedOnly in [true, false]) {
+      for (final e in puzzle.activeEdges) {
+        final int v = edgeValue(e);
+        if (v >= 1) continue;
+        if (undecidedOnly && v != 0) continue;
+        _markHintEdge(e);
         return;
       }
     }
   }
 
   Future<void> removeHintLine() async {
+    _clearHintMarks();
+  }
+
+  void _clearHintMarks() {
+    _wrongHintRestore.forEach((e, v) {
+      if (edgeState[e] == -5) edgeState[e] = v;
+    });
+    _wrongHintRestore.clear();
     edgeState.removeWhere((_, v) => v == -3 || v == -5);
     _hintCanvasPos = null;
   }

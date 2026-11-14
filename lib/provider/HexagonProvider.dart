@@ -382,6 +382,9 @@ class HexagonProvider with ChangeNotifier {
 
   /// Called when user taps an edge
   Future<void> updateEdge(int row, int col, int edgeIdx, int value) async {
+    // 힌트 표시(-3/-5)는 다음 입력에서 사라진다. 남겨 두면 제약 전파가 그 변을
+    // "그을 수 없는 변" 으로 취급한다.
+    _clearHintMarks();
     _undoStack.add(submit.map((r) => List<int>.from(r)).toList());
     _redoStack.clear();
 
@@ -1113,19 +1116,152 @@ class HexagonProvider with ChangeNotifier {
     await prefs.saveDataToLocal("${MainUI.getProgressKey()}_continue", jsonEncode(submit));
   }
 
+  // --- 힌트 ----------------------------------------------------------------
+  // 힌트는 저장된 정답이 아니라 "지금 그려 둔 선에서 이어지는 풀이" 를 기준으로
+  // 한다. 단서를 가린 퍼즐은 해가 여러 개일 수 있어, 정답 기준 힌트는 다른
+  // 올바른 풀이로 가던 플레이어에게 지금 선들과 충돌하는 변을 알려 주었다.
+
+  static const int _hintSolved = 0;
+  static const int _hintUnsolvable = 1;
+  static const int _hintInconclusive = 2;
+  int _hintSearchStatus = _hintInconclusive;
+
+  /// 잘못된 선(-5)으로 표시한 변의 원래 값. [r, c, e, 원래 값].
+  final List<List<int>> _wrongHintRestore = [];
+
+  /// 현재 보드 상태에서 출발해 (그어 둔 선과 X 표시를 그대로 둔 채) 풀이를 하나
+  /// 찾는다. 찾으면 그 풀이의 edge 스냅샷을, 못 찾으면 null 을 돌려주고 결과는
+  /// [_hintSearchStatus] 에 남긴다. 보드는 호출 전 상태로 되돌린다.
+  ///
+  /// 탐색 도중 화면이 다시 그려지거나 입력이 끼어들면 안 되므로 UI 에 양보하지
+  /// 않고 짧은 시간 예산 안에서 동기로 돈다.
+  List<List<List<int>>>? _searchSolutionFromCurrent(Duration budget) {
+    final sw = Stopwatch()..start();
+    final outer = _snapshotEdges();
+    final List<List<dynamic>> stack = []; // [snapshot, r, c, e]
+    List<List<List<int>>>? solution;
+    _hintSearchStatus = _hintUnsolvable;
+    int noProg = 0;
+    while (true) {
+      if (noProg > 3000 || sw.elapsed > budget) {
+        _hintSearchStatus = _hintInconclusive;
+        break;
+      }
+      _propagateDirect();
+      if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
+        if (stack.isEmpty) break;
+        final f = stack.removeLast();
+        _restoreEdges(f[0] as List<List<List<int>>>);
+        _setEdgeBoth(f[1] as int, f[2] as int, f[3] as int, -1);
+        continue;
+      }
+      if (_isPuzzleSolvedLocal()) {
+        solution = _snapshotEdges();
+        _hintSearchStatus = _hintSolved;
+        break;
+      }
+      final List<int>? draw = _findForcedDrawByContradiction();
+      if (draw != null) {
+        _setEdgeBoth(draw[0], draw[1], draw[2], 1);
+        noProg = 0;
+        continue;
+      }
+      final List<int>? dis = _findForcedDisableByContradiction();
+      if (dis != null) {
+        _setEdgeBoth(dis[0], dis[1], dis[2], -1);
+        noProg = 0;
+        continue;
+      }
+      final List<int>? guess = _pickHighestImpactGuess();
+      if (guess == null) {
+        if (stack.isEmpty) break;
+        final f = stack.removeLast();
+        _restoreEdges(f[0] as List<List<List<int>>>);
+        _setEdgeBoth(f[1] as int, f[2] as int, f[3] as int, -1);
+        continue;
+      }
+      stack.add([_snapshotEdges(), guess[0], guess[1], guess[2]]);
+      _setEdgeBoth(guess[0], guess[1], guess[2], 1);
+      noProg++;
+    }
+    _restoreEdges(outer);
+    return solution;
+  }
+
+  void _markHintEdge(int r, int c, int e) {
+    _setEdgeBoth(r, c, e, -3);
+    _hintCanvasPos = _hexCenter(r, c) + _hexEdgeOffset(e);
+    notifyListeners();
+  }
+
+  /// 그어 둔 변을 "잘못된 선" 으로 깜빡이게 한다. 원래 값(색)은 기억해 두었다가
+  /// 힌트가 사라질 때 되돌린다.
+  void _markWrongEdge(int r, int c, int e) {
+    _wrongHintRestore.add([r, c, e, puzzle[r][c].edges[e]]);
+    final nb = _neighborEdge(r, c, e);
+    if (nb != null) {
+      _wrongHintRestore
+          .add([nb[0], nb[1], nb[2], puzzle[nb[0]][nb[1]].edges[nb[2]]]);
+    }
+    _setEdgeBoth(r, c, e, -5);
+    _hintCanvasPos = _hexCenter(r, c) + _hexEdgeOffset(e);
+    notifyListeners();
+  }
+
   Future<void> showHint(BuildContext context) async {
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
-        int base = c * 6;
-        for (int e = 0; e < 6; e++) {
-          if (answer[r][base + e] == 1 && submit[r][base + e] <= 0) {
-            puzzle[r][c].edges[e] = -3;
-            final nb = _neighborEdge(r, c, e);
-            if (nb != null) {
-              puzzle[nb[0]][nb[1]].edges[nb[2]] = -3;
+    _clearHintMarks();
+    if (rows == 0) return;
+
+    // 1) 지금 선들에서 이어지는 풀이가 있으면, 그 풀이에서 아직 안 그은 변을 알려 준다.
+    final solution =
+        _searchSolutionFromCurrent(const Duration(milliseconds: 600));
+    if (solution != null) {
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+          for (int e = 0; e < 6; e++) {
+            if (solution[r][c][e] >= 1 && puzzle[r][c].edges[e] < 1) {
+              _markHintEdge(r, c, e);
+              return;
             }
-            _hintCanvasPos = _hexCenter(r, c) + _hexEdgeOffset(e);
-            notifyListeners();
+          }
+        }
+      }
+      return; // 이미 완성된 상태
+    }
+
+    // 2) 지금 선들로는 풀 수 없다 → 저장된 정답에 없는 그어 둔 변을 잘못된 선으로 표시.
+    if (_hintSearchStatus == _hintUnsolvable) {
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+          for (int e = 0; e < 6; e++) {
+            if (puzzle[r][c].edges[e] >= 1 && answer[r][c * 6 + e] != 1) {
+              _markWrongEdge(r, c, e);
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    // 3) 시간 안에 결론을 못 냈거나(큰 보드), 그어 둔 변은 모두 정답에 있는데
+    //    X 표시 때문에 막힌 경우: 논리적으로 확정되는 변을 먼저, 없으면 저장된
+    //    정답의 변을 알려 준다. 정답의 변은 아직 미정(0)인 것을 우선한다.
+    if (_isStateConsistent() && !_hasInconsistentLoopTopology()) {
+      final List<int>? forced = _findForcedDrawByContradiction();
+      if (forced != null) {
+        _markHintEdge(forced[0], forced[1], forced[2]);
+        return;
+      }
+    }
+    for (final bool undecidedOnly in [true, false]) {
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+          for (int e = 0; e < 6; e++) {
+            if (answer[r][c * 6 + e] != 1) continue;
+            final int v = puzzle[r][c].edges[e];
+            if (v >= 1) continue;
+            if (undecidedOnly && v != 0) continue;
+            _markHintEdge(r, c, e);
             return;
           }
         }
@@ -1134,6 +1270,16 @@ class HexagonProvider with ChangeNotifier {
   }
 
   Future<void> removeHintLine() async {
+    _clearHintMarks();
+  }
+
+  void _clearHintMarks() {
+    for (final w in _wrongHintRestore) {
+      if (w[0] < rows && w[1] < cols && puzzle[w[0]][w[1]].edges[w[2]] == -5) {
+        puzzle[w[0]][w[1]].edges[w[2]] = w[3];
+      }
+    }
+    _wrongHintRestore.clear();
     for (int r = 0; r < rows; r++) {
       for (int c = 0; c < cols; c++) {
         for (int e = 0; e < 6; e++) {

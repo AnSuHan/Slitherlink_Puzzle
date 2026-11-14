@@ -1046,6 +1046,34 @@ List<List<int>>? solveSquareFromClues(
   return dfs.out.isEmpty ? null : dfs.out.first;
 }
 
+/// [solveSquareFromState] 의 결과.
+class SquareStateSolveResult {
+  const SquareStateSolveResult(this.solution, this.inconclusive);
+
+  /// 찾은 풀이의 working grid (1 = 그음, -1 = 안 그음). 못 찾았으면 null.
+  final List<List<int>>? solution;
+
+  /// 예산(시간/노드) 안에 결론을 못 냈으면 true. [solution] 이 null 이고 이 값이
+  /// false 면 "이 상태에서는 풀이가 없다" 는 뜻이다.
+  final bool inconclusive;
+}
+
+/// 빈 보드가 아니라 주어진 상태 [start] (이미 그은 변 1, 그을 수 없는 변 -1, 미정
+/// 0)에서 출발해, 그 상태를 그대로 둔 채 이어지는 풀이를 하나 찾는다. 힌트가
+/// "지금 그려 둔 선에서 이어지는 풀이" 를 기준으로 삼기 위해 쓴다. [start] 는
+/// 변경하지 않는다.
+SquareStateSolveResult solveSquareFromState(
+    List<List<int>> nums, int rows, int cols, List<List<int>> start,
+    {int? nodeLimit, Duration? timeBudget}) {
+  final dfs = _SquareDfs(rows, cols, nums,
+      solutionCap: 1, nodeLimit: nodeLimit, timeBudget: timeBudget);
+  dfs.run(start.map((r) => List<int>.from(r)).toList());
+  if (dfs.out.isNotEmpty) {
+    return SquareStateSolveResult(dfs.out.first, false);
+  }
+  return SquareStateSolveResult(null, dfs.budgetExhausted);
+}
+
 /// compute() 진입점 — solveSquareFromClues 를 백그라운드 isolate 에서 실행해
 /// 자동풀기의 동기 DFS 추론이 UI 스레드를 블로킹(앱 멈춤)하지 않게 한다.
 /// 큰 보드에서 nodeLimit/timeBudget 까지 도는 동안에도 화면이 응답을 유지한다.

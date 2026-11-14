@@ -73,8 +73,46 @@ class SquareProvider with ChangeNotifier {
     print("readSubmit : ${await readSquare.readSubmit(puzzle)}");
   }
 
+  /// 힌트는 저장된 정답이 아니라 "지금 그려 둔 선에서 이어지는 풀이" 를 기준으로
+  /// 한다. 단서를 가린 퍼즐은 해가 여러 개일 수 있어, 정답 기준 힌트는 다른
+  /// 올바른 풀이로 가던 플레이어의 올바른 선을 잘못된 선으로 표시했다.
+  ///
+  /// 1) 지금 선들에서 이어지는 풀이가 있으면 그 풀이에서 아직 안 그은 변을 표시
+  /// 2) 풀이가 없거나(잘못 그음) 시간 안에 결론을 못 내면 예전처럼 저장된 정답과
+  ///    비교해 잘못된 선 / 빠진 선을 표시
   Future<void> showHint(BuildContext context) async {
     await removeHintLine();
+
+    if (puzzle.isNotEmpty) {
+      while (_isUpdating != 0) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+      submit = await readSquare.readSubmit(puzzle);
+      final int rows = puzzle.length;
+      final int cols = puzzle[0].length;
+      final List<List<int>> nums = List.generate(
+          rows, (i) => List.generate(cols, (j) => puzzle[i][j].num));
+      final List<List<int>> w = buildWorkingFromEdges(submit);
+      final result = solveSquareFromState(nums, rows, cols, w,
+          timeBudget: const Duration(milliseconds: 600));
+      final solution = result.solution;
+      if (solution != null) {
+        for (int i = 0; i < solution.length; i++) {
+          for (int j = 0; j < solution[i].length; j++) {
+            if (solution[i][j] != 1 || w[i][j] == 1) continue;
+            final mapped = _canonicalToPuzzle(i, j);
+            if (mapped == null) continue;
+            final int hintRow = mapped[0] as int;
+            final int hintCol = mapped[1] as int;
+            final String hintDir = mapped[2] as String;
+            setLineColorBox(hintRow, hintCol, hintDir, -3);
+            _hintCanvasPos = _squareLineMidpoint(hintRow, hintCol, hintDir);
+            return;
+          }
+        }
+        return; // 이미 완성된 상태
+      }
+    }
 
     // ignore: use_build_context_synchronously
     List<List<dynamic>> items = await checkCompletePuzzleCompletely(context);
@@ -297,11 +335,21 @@ class SquareProvider with ChangeNotifier {
   /// 보지 않는다 (규칙에 맞게 풀었으면 푼 것으로 인정).
   void checkCompletePuzzle(BuildContext context) {
     //submit is already populated by readSquare.readSubmit(puzzle) in refreshSubmit()
-    if (!_isPuzzleSolvedLocal()) return;
+    if (!_isPuzzleSolvedLocal()) {
+      _completionHandled = false;
+      return;
+    }
+    // 마지막 선을 그은 뒤에도 자동 비활성 표시가 줄줄이 갱신되면서 이 검사가 여러
+    // 번 불린다. 완료 처리(다이얼로그, 완료 횟수 +1)는 한 번만 한다.
+    if (_completionHandled) return;
+    _completionHandled = true;
 
     //complete puzzle
     showComplete(context);
   }
+
+  /// 현재 완성 상태에 대해 완료 처리를 이미 했는지. 보드가 다시 미완성이 되면 풀린다.
+  bool _completionHandled = false;
 
   ///for getting hint item : [row, col, dir, `isWrongSubmit : bool`]
   Future<List<List<dynamic>>> checkCompletePuzzleCompletely(BuildContext context) async {
