@@ -1027,20 +1027,11 @@ class HexagonProvider with ChangeNotifier {
     return [cx, cy];
   }
 
+  /// 완료 판정: 그어진 변이 닫힌 고리 하나를 이루고 보이는 단서가 모두 충족되면
+  /// 완료. 단서를 가린 퍼즐은 해가 여러 개일 수 있으므로 저장된 정답과 같은지는
+  /// 보지 않는다 (규칙에 맞게 풀었으면 푼 것으로 인정).
   void _checkComplete() {
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
-        int base = c * 6;
-        for (int e = 0; e < 6; e++) {
-          int ansVal = answer[r][base + e];
-          int subVal = submit[r][base + e];
-          if (ansVal == 1 && subVal <= 0) return;
-          if (ansVal == 0 && subVal >= 1) return;
-        }
-      }
-    }
-
-    showComplete(context);
+    if (_isPuzzleSolvedLocal()) showComplete(context);
   }
 
   Future<void> showComplete(BuildContext context) async {

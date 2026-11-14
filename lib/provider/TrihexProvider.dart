@@ -867,14 +867,11 @@ class TrihexProvider with ChangeNotifier {
 
   // --- Completion ---------------------------------------------------------
 
+  /// 완료 판정: 그어진 변이 닫힌 고리 하나를 이루고 보이는 단서가 모두 충족되면
+  /// 완료. 단서를 가린 퍼즐은 해가 여러 개일 수 있으므로 저장된 정답과 같은지는
+  /// 보지 않는다 (규칙에 맞게 풀었으면 푼 것으로 인정).
   void _checkComplete() {
-    for (final e in puzzle.activeEdges) {
-      if (edgeValue(e) < 1) return;
-    }
-    for (final entry in edgeState.entries) {
-      if (entry.value >= 1 && !puzzle.activeEdges.contains(entry.key)) return;
-    }
-    showComplete(context);
+    if (_isPuzzleSolvedLocal()) showComplete(context);
   }
 
   // --- Snapshot / I/O -----------------------------------------------------

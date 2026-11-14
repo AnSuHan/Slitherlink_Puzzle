@@ -447,6 +447,12 @@ class TriangleProvider with ChangeNotifier {
   // 실제 꼭짓점(vr + vi 가 홀수이고 인접 변이 있는 것)별로, 인접 변의
   // (슬롯, 공유 슬롯) 을 2개씩 이어 붙인 표. 순서는 vr, vi 순회 순서와 같다.
   List<List<int>> _incidentSlotTable = const [];
+  // 고리 검사용: 공유 변을 한 번만 세기 위한 대표 슬롯 목록과, 각 대표 슬롯의
+  // 양 끝 꼭짓점 번호(_incidentSlotTable 의 인덱스). 끝점을 못 찾으면 -1.
+  List<int> _uniqueEdgeSlots = const [];
+  List<int> _edgeEndA = const [];
+  List<int> _edgeEndB = const [];
+  int _vertexCount = 0;
 
   void _ensureTopology() {
     if (_topoRows == rows && _topoTriPerRow == triPerRow) return;
@@ -500,6 +506,114 @@ class TriangleProvider with ChangeNotifier {
     }
     _sharedSlotTable = sharedSlot;
     _incidentSlotTable = incidentSlots;
+
+    final Map<int, List<int>> endsByCanon = {};
+    for (int v = 0; v < incidentSlots.length; v++) {
+      final row = incidentSlots[v];
+      for (int j = 0; j < row.length; j += 2) {
+        (endsByCanon[canon[row[j]]] ??= []).add(v);
+      }
+    }
+    final List<int> unique = [];
+    final List<int> endA = [];
+    final List<int> endB = [];
+    final Set<int> seenCanon = {};
+    for (int k = 0; k < n; k++) {
+      if (!seenCanon.add(canon[k])) continue;
+      final ends = endsByCanon[canon[k]] ?? const <int>[];
+      unique.add(k);
+      endA.add(ends.isNotEmpty ? ends[0] : -1);
+      endB.add(ends.length > 1 ? ends[1] : -1);
+    }
+    _uniqueEdgeSlots = unique;
+    _edgeEndA = endA;
+    _edgeEndB = endB;
+    _vertexCount = incidentSlots.length;
+  }
+
+  /// 현재 변 값을 슬롯 번호 순서의 배열로 읽는다.
+  List<int> _readDenseVals() {
+    final int tpr = triPerRow;
+    final List<int> vals = List<int>.filled(rows * tpr * 3, 0);
+    for (int r = 0; r < rows; r++) {
+      for (int i = 0; i < tpr; i++) {
+        final box = puzzle[r][i];
+        final int base = (r * tpr + i) * 3;
+        vals[base] = box.edge0;
+        vals[base + 1] = box.edge1;
+        vals[base + 2] = box.edge2;
+      }
+    }
+    return vals;
+  }
+
+  /// 그어진 변(>=1)의 연결 성분을 세어 [닫힌 고리 수, 전체 성분 수] 를 돌려준다.
+  /// 닫힌 고리 = 모든 꼭짓점의 차수가 2 인 성분.
+  List<int> _loopComponents(List<int> vals) {
+    final int nV = _vertexCount;
+    final List<int> parent = List<int>.generate(nV, (i) => i);
+    final List<int> deg = List<int>.filled(nV, 0);
+    int find(int x) {
+      int root = x;
+      while (parent[root] != root) {
+        root = parent[root];
+      }
+      while (parent[x] != root) {
+        final next = parent[x];
+        parent[x] = root;
+        x = next;
+      }
+      return root;
+    }
+
+    final List<int> slots = _uniqueEdgeSlots;
+    for (int u = 0; u < slots.length; u++) {
+      if (vals[slots[u]] < 1) continue;
+      final int a = _edgeEndA[u];
+      final int b = _edgeEndB[u];
+      if (a < 0 || b < 0) continue;
+      deg[a]++;
+      deg[b]++;
+      final ra = find(a);
+      final rb = find(b);
+      if (ra != rb) parent[ra] = rb;
+    }
+
+    // 성분별 상태: 0 = 없음, 1 = 닫힌 고리, 2 = 열린 성분
+    final List<int> state = List<int>.filled(nV, 0);
+    for (int v = 0; v < nV; v++) {
+      final int d = deg[v];
+      if (d == 0) continue;
+      final int root = find(v);
+      if (d != 2) {
+        state[root] = 2;
+      } else if (state[root] == 0) {
+        state[root] = 1;
+      }
+    }
+    int closed = 0;
+    int components = 0;
+    for (int v = 0; v < nV; v++) {
+      if (state[v] == 0) continue;
+      components++;
+      if (state[v] == 1) closed++;
+    }
+    return [closed, components];
+  }
+
+  /// 전역 고리 위상 모순: 닫힌 고리가 2개 이상이거나, 닫힌 고리 1개 외에 다른
+  /// 성분이 더 있으면 하나의 고리로 완성될 수 없다. 셀/꼭짓점 차수만 보는
+  /// [_isStateConsistent] 가 못 잡는 분리 고리를 잡는다 (Hexagon/Trihex 와 동일).
+  bool _loopTopologyInconsistent(List<int> vals) {
+    final c = _loopComponents(vals);
+    if (c[0] >= 2) return true;
+    if (c[0] == 1 && c[1] > 1) return true;
+    return false;
+  }
+
+  bool _hasInconsistentLoopTopology() {
+    _ensureTopology();
+    return _loopTopologyInconsistent(_readDenseVals());
   }
 
   // --- Color chain adjacency (vertex-shared edges) ------------------------
@@ -668,16 +782,7 @@ class TriangleProvider with ChangeNotifier {
     // 변 값을 평평한 배열로 옮겨 놓고 계산한 뒤, 끝날 때 바뀐 값만 puzzle 에
     // 되돌려 쓴다. 규칙과 적용 순서(셀 r,i 순 → 꼭짓점 vr,vi 순, 최대 30회
     // 반복)는 원래 구현과 같다.
-    final List<int> vals = List<int>.filled(n, 0);
-    for (int r = 0; r < rows; r++) {
-      for (int i = 0; i < tpr; i++) {
-        final box = puzzle[r][i];
-        final int base = (r * tpr + i) * 3;
-        vals[base] = box.edge0;
-        vals[base + 1] = box.edge1;
-        vals[base + 2] = box.edge2;
-      }
-    }
+    final List<int> vals = _readDenseVals();
     final List<int> before = List<int>.from(vals);
     final bool contradiction = _propagateHypothesisOn(vals);
     for (int k = 0; k < n; k++) {
@@ -770,7 +875,13 @@ class TriangleProvider with ChangeNotifier {
         }
       }
 
-      if (!changed) break;
+      if (!changed) {
+        // 수렴 시점에만 전역 고리 위상 검사 — 부분 상태에서 돌리면 곧 disable
+        // 될 미정 변 때문에 transient 닫힌 고리를 모순으로 오인할 수 있다
+        // (HexagonProvider._propagateHypothesis 와 동일 규칙).
+        if (_loopTopologyInconsistent(vals)) return true;
+        break;
+      }
     }
     return false;
   }
@@ -910,20 +1021,11 @@ class TriangleProvider with ChangeNotifier {
     return null;
   }
 
+  /// 완료 판정: 그어진 변이 닫힌 고리 하나를 이루고 보이는 단서가 모두 충족되면
+  /// 완료. 단서를 가린 퍼즐은 해가 여러 개일 수 있으므로 저장된 정답과 같은지는
+  /// 보지 않는다 (규칙에 맞게 풀었으면 푼 것으로 인정).
   void _checkComplete() {
-    for (int r = 0; r < rows; r++) {
-      for (int i = 0; i < triPerRow; i++) {
-        final int base = i * 3;
-        for (int e = 0; e < 3; e++) {
-          final int ansVal = answer[r][base + e];
-          final int subVal = submit[r][base + e];
-          if (ansVal == 1 && subVal <= 0) return;
-          if (ansVal == 0 && subVal >= 1) return;
-        }
-      }
-    }
-
-    showComplete(context);
+    if (_isPuzzleSolvedLocal()) showComplete(context);
   }
 
   Future<void> showComplete(BuildContext context) async {
@@ -1127,7 +1229,7 @@ class TriangleProvider with ChangeNotifier {
         }
 
         // 진입 시점 상태가 이미 모순이면 마지막 추측이 잘못된 것.
-        if (!_isStateConsistent()) {
+        if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
           if (!await _backtrackToLastGuess(guesses, stepDelay)) break;
           await Future.delayed(stepDelay);
           continue;
@@ -1209,15 +1311,22 @@ class TriangleProvider with ChangeNotifier {
   }
 
   bool _isPuzzleSolvedLocal() {
-    if (rows == 0 || answer.isEmpty) return false;
+    if (rows == 0) return false;
+    _ensureTopology();
+    final List<int> vals = _readDenseVals();
+    final c = _loopComponents(vals);
+    if (c[0] != 1 || c[1] != 1) return false; // 닫힌 고리 정확히 하나
+    final int tpr = triPerRow;
     for (int r = 0; r < rows; r++) {
-      for (int i = 0; i < triPerRow; i++) {
-        final int base = i * 3;
+      for (int i = 0; i < tpr; i++) {
+        final int num = puzzle[r][i].num;
+        if (num < 0) continue;
+        final int base = (r * tpr + i) * 3;
+        int active = 0;
         for (int e = 0; e < 3; e++) {
-          final bool ansSel = answer[r][base + e] == 1;
-          final bool subSel = _getEdge(r, i, e) >= 1;
-          if (ansSel != subSel) return false;
+          if (vals[base + e] >= 1) active++;
         }
+        if (active != num) return false;
       }
     }
     return true;
@@ -1234,7 +1343,7 @@ class TriangleProvider with ChangeNotifier {
     const int maxIter = 100000;
     for (int iter = 0; iter < maxIter; iter++) {
       _propagateDirect();
-      if (!_isStateConsistent()) {
+      if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
         result = false;
         break;
       }
@@ -1294,7 +1403,7 @@ class TriangleProvider with ChangeNotifier {
       }
       if ((iter & 0xFF) == 0) await Future.delayed(Duration.zero); // UI 양보
       _propagateDirect();
-      if (!_isStateConsistent()) {
+      if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
         if (stack.isEmpty) break;
         final f = stack.removeLast();
         _restoreEdges(f[0] as List<List<List<int>>>);

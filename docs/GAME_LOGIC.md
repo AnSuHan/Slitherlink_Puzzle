@@ -135,16 +135,36 @@ look-ahead(가설 시뮬레이션)로 구성되며, 정답을 참조하지 않�
 
 ## 4. 완성 감지
 
-`SquareProvider.checkCompletePuzzle()`
+4개 도형 모두 같은 규칙을 쓴다 (2026-11-14 변경).
 
-```
-1. puzzle → submit 형식으로 변환 (ReadSquare.makeSubmit)
-2. submit[i][j] == answer[i][j] 전체 비교
-3. 모두 일치 → 완성!
-   ├─ showComplete() 다이얼로그 표시
-   ├─ SharedPreferences에서 해당 퍼즐 키 삭제
-   └─ progress 카운트 +1
-```
+**완성 = 그어진 변이 닫힌 고리 하나를 이루고 + 보이는 단서가 모두 충족됨.**
+저장된 정답(answer)과 같은지는 보지 않는다.
+
+- 단서를 가린(난이도 마스킹) 퍼즐은 해가 여러 개인 경우가 많다
+  (측정: Hexagon hard 10/12, Trihex normal 8/12 · hard 12/12 보드에서 자동풀기가 찾은
+  올바른 풀이가 저장된 정답과 달랐다). 예전에는 정답과 똑같이 그어야만 완성으로
+  인정해서, 규칙에 맞는 다른 풀이를 완성해도 완성이 뜨지 않았다.
+- 결정: 해가 하나가 아니어도 규칙대로 풀었으면 푼 것으로 한다.
+- 가려진 단서(num < 0)는 검사하지 않는다.
+
+| 도형 | 진입점 | 판정 함수 |
+|---|---|---|
+| Square | `SquareProvider.checkCompletePuzzle()` | `_isPuzzleSolvedLocal()` |
+| Triangle | `TriangleProvider._checkComplete()` | `_isPuzzleSolvedLocal()` |
+| Hexagon | `HexagonProvider._checkComplete()` | `_isPuzzleSolvedLocal()` |
+| Trihex | `TrihexProvider._checkComplete()` | `_isPuzzleSolvedLocal()` |
+
+자동풀기(`solveHumanLike`)의 종료 판정도 같은 함수를 쓴다. Triangle 은 예전에 자동풀기
+종료를 정답 비교로 판단해 해가 여러 개인 보드에서 `solver_stuck` 으로 끝났고, 분리된
+고리를 걸러내는 검사(`_hasInconsistentLoopTopology`)도 없었다 — 둘 다 Hexagon/Trihex 와
+같게 맞췄다.
+
+완성되면 `showComplete()` 다이얼로그 표시, 이어하기 키 삭제, 완료 횟수 +1.
+
+**알려진 한계:** 힌트는 여전히 저장된 정답 기준이다 (3절). 정답과 다른 풀이로 가던
+플레이어에게는 올바른 변을 "잘못된 선" 으로 표시할 수 있다.
+
+검증: `test/valid_solution_completion_test.dart`
 
 ---
 

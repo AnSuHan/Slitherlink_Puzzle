@@ -292,26 +292,12 @@ class SquareProvider with ChangeNotifier {
     _emitNotify();
   }
 
+  /// 완료 판정: 그어진 변이 닫힌 고리 하나를 이루고 보이는 단서가 모두 충족되면
+  /// 완료. 단서를 가린 퍼즐은 해가 여러 개일 수 있으므로 저장된 정답과 같은지는
+  /// 보지 않는다 (규칙에 맞게 풀었으면 푼 것으로 인정).
   void checkCompletePuzzle(BuildContext context) {
     //submit is already populated by readSquare.readSubmit(puzzle) in refreshSubmit()
-    //compare: answer 1 == submit > 0 (selected), answer 0 == submit <= 0 (not selected)
-    for(int i = 0 ; i < answer.length ; i++) {
-      for(int j = 0 ; j < answer[i].length ; j++) {
-        bool answerSelected = answer[i][j] == 1;
-        bool submitSelected = submit[i][j] > 0;
-        if(answerSelected != submitSelected) {
-          return;
-        }
-      }
-    }
-
-    // answer 가 잘못 생성되어 multi-loop 이거나 위상이 어긋난 경우라도
-    // 완료 다이얼로그가 뜨지 않도록 단일 닫힌 고리 위상까지 확인.
-    if (puzzle.isEmpty) return;
-    final int rows = puzzle.length;
-    final int cols = puzzle[0].length;
-    final List<List<int>> w = buildWorkingFromEdges(submit);
-    if (!isSingleClosedLoop(w, rows, cols)) return;
+    if (!_isPuzzleSolvedLocal()) return;
 
     //complete puzzle
     showComplete(context);
