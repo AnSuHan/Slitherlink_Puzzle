@@ -75,6 +75,31 @@ class TrihexProvider with ChangeNotifier {
   /// default to value 0 (undecided) and aren't in the map.
   final Set<int> _allEdges = {};
 
+  // --- 가설 전파용 조밀(dense) 위상 표 ---------------------------------------
+  // edgeState 는 큰 정수 키의 Map 이라 가설 전파 안에서 변 값을 읽고 쓸 때마다
+  // 해시 조회가 든다. 전파는 변 값을 0..n-1 번호의 배열로 옮겨 놓고 계산한 뒤
+  // 바뀐 값만 edgeState 에 되돌려 쓴다. 아래 표는 _buildTopology 에서 함께
+  // 만들며, 순서는 원래 순회 순서(_allEdges, 셀, puzzle.triangleIds,
+  // _edgesByVertex.values)와 같다.
+
+  /// 변 번호 → edge id (= _allEdges 순회 순서).
+  List<int> _edgeIdByIndex = const [];
+
+  /// 육각 셀(r * cols + c) → 둘레 변 번호 6개.
+  List<List<int>> _hexEdgeIndex = const [];
+
+  /// puzzle.triangleIds 순서의 삼각형 id 와 둘레 변 번호 3개.
+  List<int> _triIdOrder = const [];
+  List<List<int>> _triEdgeIndex = const [];
+
+  /// 꼭짓점별 인접 변 번호 (= _edgesByVertex.values 순서).
+  List<List<int>> _vertexEdgeIndex = const [];
+
+  /// 변 번호 → 양 끝 꼭짓점의 0..n-1 압축 번호, 그리고 꼭짓점 개수.
+  List<int> _edgeVertexA = const [];
+  List<int> _edgeVertexB = const [];
+  int _vertexCount = 0;
+
   /// Trihex vertex ID → canvas position (inside InteractiveViewer's child,
   /// i.e. includes the scene's outer EdgeInsets.all(20) padding). Populated
   /// once at `setAnswer`. Used by `getHintCanvasPos` so the scene can pan
@@ -180,6 +205,51 @@ class TrihexProvider with ChangeNotifier {
       _edgesByVertex.putIfAbsent(lo, () => []).add(e);
       _edgesByVertex.putIfAbsent(hi, () => []).add(e);
     }
+    _buildDenseTopology();
+  }
+
+  void _buildDenseTopology() {
+    final List<int> ids = _allEdges.toList();
+    final Map<int, int> indexOf = {};
+    for (int i = 0; i < ids.length; i++) {
+      indexOf[ids[i]] = i;
+    }
+    List<int> toIndex(List<int> edges) =>
+        [for (final e in edges) indexOf[e]!];
+
+    _edgeIdByIndex = ids;
+    _hexEdgeIndex = [for (final edges in _hexEdgeIdsByCell) toIndex(edges)];
+    _triIdOrder = List<int>.from(puzzle.triangleIds);
+    _triEdgeIndex = [
+      for (final id in _triIdOrder) toIndex(_triEdgeIdsByCell[id]!)
+    ];
+    _vertexEdgeIndex = [
+      for (final edges in _edgesByVertex.values) toIndex(edges)
+    ];
+
+    final Map<int, int> vertexIndex = {};
+    final List<int> va = List<int>.filled(ids.length, 0);
+    final List<int> vb = List<int>.filled(ids.length, 0);
+    for (int i = 0; i < ids.length; i++) {
+      final int a = ids[i] ~/ 1000000000;
+      final int b = ids[i] % 1000000000;
+      va[i] = vertexIndex.putIfAbsent(a, () => vertexIndex.length);
+      vb[i] = vertexIndex.putIfAbsent(b, () => vertexIndex.length);
+    }
+    _edgeVertexA = va;
+    _edgeVertexB = vb;
+    _vertexCount = vertexIndex.length;
+  }
+
+  /// 현재 edgeState 를 변 번호 순서의 배열로 읽는다 (없는 키는 0).
+  List<int> _readDense() {
+    final List<int> ids = _edgeIdByIndex;
+    final List<int> vals = List<int>.filled(ids.length, 0);
+    for (int i = 0; i < ids.length; i++) {
+      final v = edgeState[ids[i]];
+      if (v != null) vals[i] = v;
+    }
+    return vals;
   }
 
   void setSubmit(List<List<int>> submit) {
@@ -568,14 +638,19 @@ class TrihexProvider with ChangeNotifier {
   bool _runLookAhead() {
     if (!_isStateConsistent()) return false;
     bool any = false;
-    for (final e in _allEdges) {
-      if (edgeValue(e) != 0) continue;
-      final snap = _snapshot();
-      edgeState[e] = 1;
-      final contradiction = _propagateHypothesis();
-      _restore(snap);
-      if (contradiction) {
-        edgeState[e] = -1;
+    // 가설은 배열 사본 위에서만 돌리므로 edgeState 를 복사·복원할 필요가 없다.
+    // 확정된 -1 은 edgeState 와 기준 배열에 함께 반영해, 뒤따르는 가설이 그
+    // 결과를 보게 한다 (원래 구현과 같은 순서·같은 결과).
+    final List<int> ids = _edgeIdByIndex;
+    final List<int> base = _readDense();
+    final List<int> work = List<int>.filled(base.length, 0);
+    for (int i = 0; i < base.length; i++) {
+      if (base[i] != 0) continue;
+      work.setAll(0, base);
+      work[i] = 1;
+      if (_propagateHypothesisOn(work)) {
+        edgeState[ids[i]] = -1;
+        base[i] = -1;
         any = true;
       }
     }
@@ -584,7 +659,47 @@ class TrihexProvider with ChangeNotifier {
 
   /// Hypothetical propagator used inside _runLookAhead. Mutates edgeState
   /// freely — caller must snapshot+restore. Returns true on contradiction.
-  bool _propagateHypothesis() {
+  /// 가설 전파기. [vals] (변 번호 순서의 값 배열)를 직접 바꾸며, 모순이면 true.
+  /// 호출자는 edgeState 가 아니라 배열 사본을 넘긴다. 규칙과 적용 순서(육각 셀
+  /// r,c 순 → 삼각형 → 꼭짓점, 최대 30회 반복)는 Map 기반이던 원래 구현과 같다.
+  bool _propagateHypothesisOn(List<int> vals) {
+    final List<List<int>> hexEdges = _hexEdgeIndex;
+    final List<List<int>> triEdges = _triEdgeIndex;
+    final List<List<int>> vertexEdges = _vertexEdgeIndex;
+    final int triCount = _triIdOrder.length;
+    final List<int> triClues = List<int>.filled(triCount, -1);
+    for (int t = 0; t < triCount; t++) {
+      triClues[t] = puzzle.triClue[_triIdOrder[t]] ?? -1;
+    }
+
+    // 단서 셀 하나에 대한 규칙. 모순이면 -1, 값을 바꿨으면 1, 아니면 0.
+    int applyCell(List<int> edges, int clue) {
+      int active = 0, undecided = 0;
+      for (final e in edges) {
+        final v = vals[e];
+        if (v >= 1) {
+          active++;
+        } else if (v == 0) {
+          undecided++;
+        }
+      }
+      if (active > clue) return -1;
+      if (active + undecided < clue) return -1;
+      if (undecided == 0) return 0;
+      int fill;
+      if (active == clue) {
+        fill = -1; // 단서 충족 → 남은 변 비활성
+      } else if (active + undecided == clue) {
+        fill = 1; // 남은 변을 모두 그어야 단서 충족
+      } else {
+        return 0;
+      }
+      for (final e in edges) {
+        if (vals[e] == 0) vals[e] = fill;
+      }
+      return 1;
+    }
+
     for (int iter = 0; iter < 30; iter++) {
       bool changed = false;
 
@@ -592,72 +707,24 @@ class TrihexProvider with ChangeNotifier {
         for (int c = 0; c < cols; c++) {
           final clue = puzzle.hexClue[r][c];
           if (clue < 0) continue;
-          final edges = _hexEdgeIdsByCell[r * cols + c];
-          int active = 0, undecided = 0;
-          for (final e in edges) {
-            final v = edgeValue(e);
-            if (v >= 1) {
-              active++;
-            } else if (v == 0) {
-              undecided++;
-            }
-          }
-          if (active > clue) return true;
-          if (active + undecided < clue) return true;
-          if (active == clue && undecided > 0) {
-            for (final e in edges) {
-              if (edgeValue(e) == 0) {
-                edgeState[e] = -1;
-                changed = true;
-              }
-            }
-          } else if (active + undecided == clue && undecided > 0) {
-            for (final e in edges) {
-              if (edgeValue(e) == 0) {
-                edgeState[e] = 1;
-                changed = true;
-              }
-            }
-          }
+          final int res = applyCell(hexEdges[r * cols + c], clue);
+          if (res < 0) return true;
+          if (res > 0) changed = true;
         }
       }
 
-      for (final id in puzzle.triangleIds) {
-        final clue = puzzle.triClue[id] ?? -1;
+      for (int t = 0; t < triCount; t++) {
+        final clue = triClues[t];
         if (clue < 0) continue;
-        final edges = _triEdgeIdsByCell[id]!;
-        int active = 0, undecided = 0;
-        for (final e in edges) {
-          final v = edgeValue(e);
-          if (v >= 1) {
-            active++;
-          } else if (v == 0) {
-            undecided++;
-          }
-        }
-        if (active > clue) return true;
-        if (active + undecided < clue) return true;
-        if (active == clue && undecided > 0) {
-          for (final e in edges) {
-            if (edgeValue(e) == 0) {
-              edgeState[e] = -1;
-              changed = true;
-            }
-          }
-        } else if (active + undecided == clue && undecided > 0) {
-          for (final e in edges) {
-            if (edgeValue(e) == 0) {
-              edgeState[e] = 1;
-              changed = true;
-            }
-          }
-        }
+        final int res = applyCell(triEdges[t], clue);
+        if (res < 0) return true;
+        if (res > 0) changed = true;
       }
 
-      for (final edges in _edgesByVertex.values) {
+      for (final edges in vertexEdges) {
         int active = 0, undecided = 0;
         for (final e in edges) {
-          final v = edgeValue(e);
+          final v = vals[e];
           if (v >= 1) {
             active++;
           } else if (v == 0) {
@@ -666,35 +733,28 @@ class TrihexProvider with ChangeNotifier {
         }
         if (active > 2) return true;
         if (active == 1 && undecided == 0) return true;
+        if (undecided == 0) continue;
 
-        if (active >= 2 && undecided > 0) {
-          for (final e in edges) {
-            if (edgeValue(e) == 0) {
-              edgeState[e] = -1;
-              changed = true;
-            }
-          }
-        } else if (active == 0 && undecided > 0 && undecided < 2) {
-          for (final e in edges) {
-            if (edgeValue(e) == 0) {
-              edgeState[e] = -1;
-              changed = true;
-            }
-          }
+        int fill;
+        if (active >= 2) {
+          fill = -1; // 차수 2 충족 → 남은 변 비활성
+        } else if (active == 0 && undecided < 2) {
+          fill = -1; // 차수 2 에 도달할 수 없음
         } else if (active == 1 && undecided == 1) {
-          for (final e in edges) {
-            if (edgeValue(e) == 0) {
-              edgeState[e] = 1;
-              changed = true;
-            }
-          }
+          fill = 1; // 차수 2 를 채우려면 남은 한 변을 그어야 함
+        } else {
+          continue;
         }
+        for (final e in edges) {
+          if (vals[e] == 0) vals[e] = fill;
+        }
+        changed = true;
       }
 
       if (!changed) {
         // 수렴 시점에만 전역 고리 위상 검사 (partial 상태의 transient 닫힌
         // 고리 오판 방지). HexagonProvider._propagateHypothesis 와 동일 규칙.
-        if (_hasInconsistentLoopTopology()) return true;
+        if (_loopTopologyInconsistent(vals)) return true;
         break;
       }
     }
@@ -702,54 +762,65 @@ class TrihexProvider with ChangeNotifier {
   }
 
   /// 그어진 변(>=1)들의 연결 성분을 union-find 로 추적해 전역 고리 위상을
-  /// 검사한다. edge id 는 두 끝점 vertex 를 (lo, hi) 로 인코딩하므로 추가
-  /// geometry 조회 없이 바로 union 한다. 닫힌 고리가 2개 이상이거나 닫힌 고리
-  /// 1개 + 다른 성분이 더 있으면 위상 모순(true).
-  bool _hasInconsistentLoopTopology() {
-    final Map<int, int> parent = {};
+  /// 검사한다. 닫힌 고리가 2개 이상이거나 닫힌 고리 1개 + 다른 성분이 더 있으면
+  /// 위상 모순(true).
+  bool _hasInconsistentLoopTopology() => _loopTopologyInconsistent(_readDense());
+
+  bool _loopTopologyInconsistent(List<int> vals) {
+    final int nV = _vertexCount;
+    final List<int> parent = List<int>.generate(nV, (i) => i);
+    final List<int> deg = List<int>.filled(nV, 0);
     int find(int x) {
-      parent.putIfAbsent(x, () => x);
       int root = x;
       while (parent[root] != root) {
-        root = parent[root]!;
+        root = parent[root];
       }
       while (parent[x] != root) {
-        final next = parent[x]!;
+        final next = parent[x];
         parent[x] = root;
         x = next;
       }
       return root;
     }
 
-    final Map<int, int> deg = {};
-    for (final e in _allEdges) {
-      if (edgeValue(e) < 1) continue;
-      final int a = e ~/ 1000000000;
-      final int b = e % 1000000000;
-      deg[a] = (deg[a] ?? 0) + 1;
-      deg[b] = (deg[b] ?? 0) + 1;
+    final List<int> va = _edgeVertexA;
+    final List<int> vb = _edgeVertexB;
+    bool any = false;
+    for (int i = 0; i < vals.length; i++) {
+      if (vals[i] < 1) continue;
+      any = true;
+      final int a = va[i];
+      final int b = vb[i];
+      deg[a]++;
+      deg[b]++;
       final ra = find(a);
       final rb = find(b);
       if (ra != rb) parent[ra] = rb;
     }
-    if (deg.isEmpty) return false;
+    if (!any) return false;
 
-    final Map<int, bool> closedFlag = {};
-    for (final v in deg.keys) {
-      final root = find(v);
-      final bool d2 = deg[v] == 2;
-      if (!closedFlag.containsKey(root)) {
-        closedFlag[root] = d2;
-      } else if (!d2) {
-        closedFlag[root] = false;
+    // 성분별 상태: 0 = 없음, 1 = 모든 정점 degree 2 (닫힌 고리), 2 = 열린 성분
+    final List<int> state = List<int>.filled(nV, 0);
+    for (int v = 0; v < nV; v++) {
+      final int d = deg[v];
+      if (d == 0) continue;
+      final int root = find(v);
+      if (d != 2) {
+        state[root] = 2;
+      } else if (state[root] == 0) {
+        state[root] = 1;
       }
     }
     int closed = 0;
-    for (final f in closedFlag.values) {
-      if (f) closed++;
+    int components = 0;
+    for (int v = 0; v < nV; v++) {
+      final int st = state[v];
+      if (st == 0) continue;
+      components++;
+      if (st == 1) closed++;
     }
     if (closed >= 2) return true;
-    if (closed == 1 && closedFlag.length > 1) return true;
+    if (closed == 1 && components > 1) return true;
     return false;
   }
 
@@ -1241,39 +1312,29 @@ class TrihexProvider with ChangeNotifier {
   }
 
   bool _detectDeepContradiction() {
-    final snap = _snapshot();
-    final contra = _propagateHypothesis();
-    _restore(snap);
-    return contra;
+    return _propagateHypothesisOn(_readDense());
   }
 
-  int? _findForcedDrawByContradiction() {
-    for (final e in _allEdges) {
-      if (edgeValue(e) != 0) continue;
-
-      final snap = _snapshot();
-      edgeState[e] = -1;
-      final contra = _propagateHypothesis();
-      _restore(snap);
-
-      if (contra) return e;
+  /// undecided edge 마다 [hypothesis] 값(-1 또는 +1)을 가정해 모순이 나는 첫
+  /// edge 의 id 를 돌려준다. 가설은 배열 사본 위에서만 돌린다.
+  int? _findFirstContradiction(int hypothesis) {
+    final List<int> ids = _edgeIdByIndex;
+    final List<int> base = _readDense();
+    final List<int> work = List<int>.filled(base.length, 0);
+    for (int i = 0; i < base.length; i++) {
+      if (base[i] != 0) continue;
+      work.setAll(0, base);
+      work[i] = hypothesis;
+      if (_propagateHypothesisOn(work)) return ids[i];
     }
     return null;
   }
 
-  int? _findForcedDisableByContradiction() {
-    for (final e in _allEdges) {
-      if (edgeValue(e) != 0) continue;
+  /// "이 edge 가 -1 이라고 가정하면 모순?" → 확정 +1.
+  int? _findForcedDrawByContradiction() => _findFirstContradiction(-1);
 
-      final snap = _snapshot();
-      edgeState[e] = 1;
-      final contra = _propagateHypothesis();
-      _restore(snap);
-
-      if (contra) return e;
-    }
-    return null;
-  }
+  /// "이 edge 가 +1 이라고 가정하면 모순?" → 확정 -1.
+  int? _findForcedDisableByContradiction() => _findFirstContradiction(1);
 
   /// +1 가설 propagation 으로 변화량이 가장 큰 undecided edge 반환.
   /// contradiction 인 edge 는 "확정 -1" 이므로 추측 후보에서 제외 —
@@ -1281,27 +1342,22 @@ class TrihexProvider with ChangeNotifier {
   int? _pickHighestImpactGuess() {
     int bestScore = -1;
     int? best;
-    for (final e in _allEdges) {
-      if (edgeValue(e) != 0) continue;
-
-      final snap = _snapshot();
-      edgeState[e] = 1;
-      final contra = _propagateHypothesis();
+    final List<int> ids = _edgeIdByIndex;
+    final List<int> base = _readDense();
+    final List<int> work = List<int>.filled(base.length, 0);
+    for (int i = 0; i < base.length; i++) {
+      if (base[i] != 0) continue;
+      work.setAll(0, base);
+      work[i] = 1;
+      if (_propagateHypothesisOn(work)) continue;
 
       int changes = 0;
-      if (!contra) {
-        // edgeState 의 set/unset 모두 카운트. 0 (undefined) 은 unset 으로 본다.
-        final Set<int> keys = {...snap.keys, ...edgeState.keys};
-        for (final k in keys) {
-          if ((snap[k] ?? 0) != (edgeState[k] ?? 0)) changes++;
-        }
+      for (int k = 0; k < base.length; k++) {
+        if (work[k] != base[k]) changes++;
       }
-      _restore(snap);
-
-      if (contra) continue;
       if (changes > bestScore) {
         bestScore = changes;
-        best = e;
+        best = ids[i];
       }
     }
     return best;

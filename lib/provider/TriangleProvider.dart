@@ -417,11 +417,89 @@ class TriangleProvider with ChangeNotifier {
   /// Returns canonical id for an edge so shared edges resolve to a single
   /// representative (used by look-ahead to avoid double-testing).
   int _canonicalEdgeId(int r, int i, int e) {
+    if (r >= 0 && r < rows && i >= 0 && i < triPerRow) {
+      _ensureTopology();
+      return _canonTable[(r * triPerRow + i) * 3 + e];
+    }
+    return _computeCanonicalEdgeId(r, i, e);
+  }
+
+  int _computeCanonicalEdgeId(int r, int i, int e) {
     final selfId = (r * 1000 + i) * 10 + e;
-    final m = _sharedEdge(r, i, e);
+    final m = _computeSharedEdge(r, i, e);
     if (m == null) return selfId;
     final otherId = (m[0] * 1000 + m[1]) * 10 + m[2];
     return selfId <= otherId ? selfId : otherId;
+  }
+
+  // --- 위상 표 --------------------------------------------------------------
+  // 공유 변, 대표 변 ID, 꼭짓점별 인접 변은 보드 크기(rows, triPerRow)에만
+  // 의존하고 변의 상태와 무관하다. 가설 전파가 변 하나를 시험할 때마다 이 값들을
+  // 새 리스트로 다시 계산하던 것이 자동풀기·look-ahead 시간의 큰 부분이었으므로
+  // 한 번만 계산해 재사용한다. 표에서 꺼낸 리스트는 읽기 전용이다.
+  int _topoRows = -1;
+  int _topoTriPerRow = -1;
+  List<List<int>?> _sharedTable = const [];
+  List<int> _canonTable = const [];
+  List<List<List<int>>> _incidentTable = const [];
+  // 변 슬롯 번호 = (r * triPerRow + i) * 3 + e. 공유 변의 슬롯(없으면 -1).
+  List<int> _sharedSlotTable = const [];
+  // 실제 꼭짓점(vr + vi 가 홀수이고 인접 변이 있는 것)별로, 인접 변의
+  // (슬롯, 공유 슬롯) 을 2개씩 이어 붙인 표. 순서는 vr, vi 순회 순서와 같다.
+  List<List<int>> _incidentSlotTable = const [];
+
+  void _ensureTopology() {
+    if (_topoRows == rows && _topoTriPerRow == triPerRow) return;
+    final int tpr = triPerRow;
+    final int n = rows * tpr * 3;
+    final List<List<int>?> shared = List<List<int>?>.filled(n, null);
+    final List<int> canon = List<int>.filled(n, 0);
+    for (int r = 0; r < rows; r++) {
+      for (int i = 0; i < tpr; i++) {
+        for (int e = 0; e < 3; e++) {
+          final int k = (r * tpr + i) * 3 + e;
+          shared[k] = _computeSharedEdge(r, i, e);
+          canon[k] = _computeCanonicalEdgeId(r, i, e);
+        }
+      }
+    }
+    final int vCols = tpr + 2;
+    final List<List<List<int>>> incident =
+        List<List<List<int>>>.filled((rows + 1) * vCols, const []);
+    for (int vr = 0; vr <= rows; vr++) {
+      for (int vi = 0; vi < vCols; vi++) {
+        incident[vr * vCols + vi] = _computeIncidentEdges(vr, vi);
+      }
+    }
+    _sharedTable = shared;
+    _canonTable = canon;
+    _incidentTable = incident;
+    _topoRows = rows;
+    _topoTriPerRow = tpr;
+
+    final List<int> sharedSlot = List<int>.filled(n, -1);
+    for (int k = 0; k < n; k++) {
+      final m = shared[k];
+      if (m != null) sharedSlot[k] = (m[0] * tpr + m[1]) * 3 + m[2];
+    }
+    final List<List<int>> incidentSlots = [];
+    for (int vr = 0; vr <= rows; vr++) {
+      for (int vi = 0; vi <= tpr + 1; vi++) {
+        if ((vr + vi).isEven) continue; // only vr+vi odd are real vertices
+        final edges = incident[vr * vCols + vi];
+        if (edges.isEmpty) continue;
+        final List<int> row = [];
+        for (final t in edges) {
+          final int k = (t[0] * tpr + t[1]) * 3 + t[2];
+          row
+            ..add(k)
+            ..add(sharedSlot[k]);
+        }
+        incidentSlots.add(row);
+      }
+    }
+    _sharedSlotTable = sharedSlot;
+    _incidentSlotTable = incidentSlots;
   }
 
   // --- Color chain adjacency (vertex-shared edges) ------------------------
@@ -583,16 +661,50 @@ class TriangleProvider with ChangeNotifier {
   /// Hypothetical propagator used inside _runLookAhead. Mutates puzzle.edges
   /// freely — caller must snapshot+restore. Returns true on contradiction.
   bool _propagateHypothesis() {
+    _ensureTopology();
+    final int tpr = triPerRow;
+    final int n = rows * tpr * 3;
+
+    // 변 값을 평평한 배열로 옮겨 놓고 계산한 뒤, 끝날 때 바뀐 값만 puzzle 에
+    // 되돌려 쓴다. 규칙과 적용 순서(셀 r,i 순 → 꼭짓점 vr,vi 순, 최대 30회
+    // 반복)는 원래 구현과 같다.
+    final List<int> vals = List<int>.filled(n, 0);
+    for (int r = 0; r < rows; r++) {
+      for (int i = 0; i < tpr; i++) {
+        final box = puzzle[r][i];
+        final int base = (r * tpr + i) * 3;
+        vals[base] = box.edge0;
+        vals[base + 1] = box.edge1;
+        vals[base + 2] = box.edge2;
+      }
+    }
+    final List<int> before = List<int>.from(vals);
+    final bool contradiction = _propagateHypothesisOn(vals);
+    for (int k = 0; k < n; k++) {
+      if (vals[k] != before[k]) {
+        final int cell = k ~/ 3;
+        _setEdgeValue(cell ~/ tpr, cell % tpr, k % 3, vals[k]);
+      }
+    }
+    return contradiction;
+  }
+
+  bool _propagateHypothesisOn(List<int> vals) {
+    final int tpr = triPerRow;
+    final List<int> sharedSlot = _sharedSlotTable;
+    final List<List<int>> incident = _incidentSlotTable;
+
     for (int iter = 0; iter < 30; iter++) {
       bool changed = false;
 
       for (int r = 0; r < rows; r++) {
-        for (int i = 0; i < triPerRow; i++) {
+        for (int i = 0; i < tpr; i++) {
           final num = puzzle[r][i].num;
           if (num < 0) continue;
+          final int base = (r * tpr + i) * 3;
           int active = 0, undecided = 0;
           for (int e = 0; e < 3; e++) {
-            final v = _getEdge(r, i, e);
+            final v = vals[base + e];
             if (v >= 1) {
               active++;
             } else if (v == 0) {
@@ -601,73 +713,59 @@ class TriangleProvider with ChangeNotifier {
           }
           if (active > num) return true;
           if (active + undecided < num) return true;
-          if (active == num && undecided > 0) {
-            for (int e = 0; e < 3; e++) {
-              if (_getEdge(r, i, e) == 0) {
-                _setEdgeValue(r, i, e, -1);
-                final m = _sharedEdge(r, i, e);
-                if (m != null) _setEdgeValue(m[0], m[1], m[2], -1);
-                changed = true;
-              }
-            }
-          } else if (active + undecided == num && undecided > 0) {
-            for (int e = 0; e < 3; e++) {
-              if (_getEdge(r, i, e) == 0) {
-                _setEdgeValue(r, i, e, 1);
-                final m = _sharedEdge(r, i, e);
-                if (m != null) _setEdgeValue(m[0], m[1], m[2], 1);
-                changed = true;
-              }
+          if (undecided == 0) continue;
+          int fill;
+          if (active == num) {
+            fill = -1; // 단서 충족 → 남은 변 비활성
+          } else if (active + undecided == num) {
+            fill = 1; // 남은 변을 모두 그어야 단서 충족
+          } else {
+            continue;
+          }
+          for (int e = 0; e < 3; e++) {
+            final int k = base + e;
+            if (vals[k] == 0) {
+              vals[k] = fill;
+              final int m = sharedSlot[k];
+              if (m >= 0) vals[m] = fill;
+              changed = true;
             }
           }
         }
       }
 
-      for (int vr = 0; vr <= rows; vr++) {
-        for (int vi = 0; vi <= triPerRow + 1; vi++) {
-          if ((vr + vi).isEven) continue;
-          final edges = _incidentEdges(vr, vi);
-          if (edges.isEmpty) continue;
-
-          int active = 0, undecided = 0;
-          for (final e in edges) {
-            final v = _getEdge(e[0], e[1], e[2]);
-            if (v >= 1) {
-              active++;
-            } else if (v == 0) {
-              undecided++;
-            }
+      for (final List<int> inc in incident) {
+        final int len = inc.length;
+        int active = 0, undecided = 0;
+        for (int j = 0; j < len; j += 2) {
+          final v = vals[inc[j]];
+          if (v >= 1) {
+            active++;
+          } else if (v == 0) {
+            undecided++;
           }
-          if (active > 2) return true;
-          if (active == 1 && undecided == 0) return true;
+        }
+        if (active > 2) return true;
+        if (active == 1 && undecided == 0) return true;
+        if (undecided == 0) continue;
 
-          if (active >= 2 && undecided > 0) {
-            for (final e in edges) {
-              if (_getEdge(e[0], e[1], e[2]) == 0) {
-                _setEdgeValue(e[0], e[1], e[2], -1);
-                final m = _sharedEdge(e[0], e[1], e[2]);
-                if (m != null) _setEdgeValue(m[0], m[1], m[2], -1);
-                changed = true;
-              }
-            }
-          } else if (active == 0 && undecided > 0 && undecided < 2) {
-            for (final e in edges) {
-              if (_getEdge(e[0], e[1], e[2]) == 0) {
-                _setEdgeValue(e[0], e[1], e[2], -1);
-                final m = _sharedEdge(e[0], e[1], e[2]);
-                if (m != null) _setEdgeValue(m[0], m[1], m[2], -1);
-                changed = true;
-              }
-            }
-          } else if (active == 1 && undecided == 1) {
-            for (final e in edges) {
-              if (_getEdge(e[0], e[1], e[2]) == 0) {
-                _setEdgeValue(e[0], e[1], e[2], 1);
-                final m = _sharedEdge(e[0], e[1], e[2]);
-                if (m != null) _setEdgeValue(m[0], m[1], m[2], 1);
-                changed = true;
-              }
-            }
+        int fill;
+        if (active >= 2) {
+          fill = -1; // 차수 2 충족 → 남은 변 비활성
+        } else if (active == 0 && undecided < 2) {
+          fill = -1; // 차수 2 에 도달할 수 없음
+        } else if (active == 1 && undecided == 1) {
+          fill = 1; // 차수 2 를 채우려면 남은 한 변을 그어야 함
+        } else {
+          continue;
+        }
+        for (int j = 0; j < len; j += 2) {
+          final int k = inc[j];
+          if (vals[k] == 0) {
+            vals[k] = fill;
+            final int m = inc[j + 1];
+            if (m >= 0) vals[m] = fill;
+            changed = true;
           }
         }
       }
@@ -689,6 +787,14 @@ class TriangleProvider with ChangeNotifier {
   ///   5. left horizontal    → Down(vr, vi-2).e0    | Up(vr-1, vi-2).e0
   ///   6. up-left diagonal   → Down(vr-1, vi-1).e1  | Up(vr-1, vi-2).e2
   List<List<int>> _incidentEdges(int vr, int vi) {
+    if (vr >= 0 && vr <= rows && vi >= 0 && vi <= triPerRow + 1) {
+      _ensureTopology();
+      return _incidentTable[vr * (triPerRow + 2) + vi];
+    }
+    return _computeIncidentEdges(vr, vi);
+  }
+
+  List<List<int>> _computeIncidentEdges(int vr, int vi) {
     final List<List<int>> out = [];
 
     // 1. up-right
@@ -767,6 +873,15 @@ class TriangleProvider with ChangeNotifier {
   ///         e2=right-diag        ↔ Up(r, i+1).e1
   /// Returns null when the neighbour is off-grid.
   List<int>? _sharedEdge(int row, int idx, int edgeIdx) {
+    if (row >= 0 && row < rows && idx >= 0 && idx < triPerRow &&
+        edgeIdx >= 0 && edgeIdx < 3) {
+      _ensureTopology();
+      return _sharedTable[(row * triPerRow + idx) * 3 + edgeIdx];
+    }
+    return _computeSharedEdge(row, idx, edgeIdx);
+  }
+
+  List<int>? _computeSharedEdge(int row, int idx, int edgeIdx) {
     if (isUp(row, idx)) {
       switch (edgeIdx) {
         case 0:
