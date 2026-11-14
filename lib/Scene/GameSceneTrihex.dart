@@ -30,10 +30,10 @@ class GameSceneTrihex extends StatefulWidget {
   final String loadKey;
 
   const GameSceneTrihex({
-    Key? key,
+    super.key,
     required this.isContinue,
     required this.loadKey,
-  }) : super(key: key);
+  });
 
   @override
   GameStateTrihex createState() => GameStateTrihex();
@@ -42,7 +42,6 @@ class GameSceneTrihex extends StatefulWidget {
 class GameStateTrihex extends State<GameSceneTrihex>
     with WidgetsBindingObserver {
   late TrihexProvider _provider;
-  Timer? _shutdownTimer;
 
   bool _isGenerating = false;
   String _generationStatus = '';
@@ -67,11 +66,6 @@ class GameStateTrihex extends State<GameSceneTrihex>
     _initLabelState();
     _loadPuzzle();
 
-    _shutdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_provider.shutdown && mounted && Navigator.canPop(context)) {
-        setState(() => Navigator.of(context).pop());
-      }
-    });
 
     _transformationController = TransformationController();
     _transformationController.addListener(_syncZoom);
@@ -128,7 +122,6 @@ class GameStateTrihex extends State<GameSceneTrihex>
 
   @override
   void dispose() {
-    _shutdownTimer?.cancel();
     _transformationController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

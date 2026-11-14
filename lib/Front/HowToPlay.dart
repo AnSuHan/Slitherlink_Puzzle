@@ -14,8 +14,8 @@ import '../provider/SquareProvider.dart';
 
 class HowToPlay extends StatefulWidget {
   const HowToPlay({
-    Key? key
-  }) : super(key: key);
+    super.key
+  });
 
   @override
   HowToPlayState createState() => HowToPlayState();

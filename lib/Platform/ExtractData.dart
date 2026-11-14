@@ -75,13 +75,10 @@ class ExtractData {
         return;
       }
 
-      switch(value.runtimeType) {
-        case String:
-          prefs.setString(key, value);
-          break;
-        case int:
-          prefs.setInt(key, value);
-          break;
+      if (value is String) {
+        prefs.setString(key, value);
+      } else if (value is int) {
+        prefs.setInt(key, value);
       }
     }
     catch(e) {

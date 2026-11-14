@@ -25,11 +25,11 @@ class TriangleBox extends StatefulWidget {
   var num = 0;
 
   TriangleBox({
-    Key? key,
+    super.key,
     required this.row,
     required this.idx,
     required this.isUp,
-  }) : super(key: key);
+  });
 
   @override
   TriangleBoxState createState() => TriangleBoxState();

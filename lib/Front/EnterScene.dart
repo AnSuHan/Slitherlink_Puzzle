@@ -1,5 +1,4 @@
 // ignore_for_file: file_names
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,7 +23,6 @@ class EnterSceneState extends State<EnterScene> {
   late Size screenSize;
   MainUI? uiNullable;
   late MainUI ui;
-  Timer? _timer;
   late MainScreenProvider _provider;
   bool _providerReady = false;
 
@@ -53,18 +51,18 @@ class EnterSceneState extends State<EnterScene> {
         break;
     }
 
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if(UserInfo.updateContinueWidget) {
-        UserInfo.updateContinueWidget = false;
-        if (_providerReady) _provider.refresh();
-      }
-    });
+    UserInfo.continueChanged.addListener(_onContinueChanged);
+  }
+
+  // 퍼즐 완료 등으로 이어하기 목록이 바뀌면 메인 화면을 갱신한다.
+  void _onContinueChanged() {
+    if (mounted && _providerReady) _provider.refresh();
   }
 
   @override
   void dispose() {
     _focusNode.dispose();
-    _timer?.cancel();
+    UserInfo.continueChanged.removeListener(_onContinueChanged);
     super.dispose();
   }
 
@@ -160,7 +158,7 @@ class EnterSceneState extends State<EnterScene> {
   AppLocalizations get appLocalizations => ui.appLocalizations;
 }
 
-/// Stateless content widget that rebuilds only via Consumer<MainScreenProvider>
+/// Stateless content widget that rebuilds only via `Consumer<MainScreenProvider>`
 class _MainScreenContent extends StatelessWidget {
   final MainUI ui;
   final AppLocalizations loc;
@@ -567,7 +565,7 @@ class _MainScreenContent extends StatelessWidget {
 }
 
 class EnterScene extends StatefulWidget {
-  const EnterScene({Key? key}) : super(key: key);
+  const EnterScene({super.key});
 
   @override
   EnterSceneState createState() => EnterSceneState();

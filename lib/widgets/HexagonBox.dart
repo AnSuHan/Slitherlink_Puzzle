@@ -18,10 +18,10 @@ class HexagonBox extends StatefulWidget {
   var num = 0;
 
   HexagonBox({
-    Key? key,
+    super.key,
     required this.row,
     required this.col,
-  }) : super(key: key);
+  });
 
   @override
   HexagonBoxState createState() => HexagonBoxState();

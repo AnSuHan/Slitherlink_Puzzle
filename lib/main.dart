@@ -1,8 +1,17 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'Front/Splash.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const Splash());
+  // 릴리스 빌드에서는 코드 곳곳의 print() 가 기기 로그에 남지 않도록 막는다
+  // (디버그/프로파일 빌드에서는 그대로 출력).
+  runZoned(() {
+    WidgetsFlutterBinding.ensureInitialized();
+    runApp(const Splash());
+  }, zoneSpecification: kReleaseMode
+      ? ZoneSpecification(print: (self, parent, zone, line) {})
+      : null);
 }

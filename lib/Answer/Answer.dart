@@ -290,7 +290,7 @@ class Answer {
   }
 
   /// Generate a new puzzle dynamically
-  /// Returns edge data in the same format as pre-made puzzles (List<List<bool>>)
+  /// Returns edge data in the same format as pre-made puzzles (`List<List<bool>>`)
   /// [rows] and [cols] are the cell grid dimensions
   /// [difficulty] controls hint ratio (easy=80%, normal=55%, hard=35%)
   /// [seed] optional seed for reproducibility

@@ -38,7 +38,7 @@ class SlitherlinkPuzzle {
     clue = List.generate(rows, (_) => List.filled(cols, -1));
   }
 
-  /// Convert to the app's edge format: List<List<int>>
+  /// Convert to the app's edge format: `List<List<int>>`
   /// Even rows (0,2,...,2*rows): horizontal edges, length = cols
   /// Odd rows (1,3,...,2*rows-1): vertical edges, length = cols+1
   List<List<int>> toEdgeFormat() {

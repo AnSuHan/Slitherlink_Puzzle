@@ -97,11 +97,17 @@ class PuzzleCache {
         try {
           final List<dynamic> puzzles = jsonDecode(stored.toString());
           _cache.putIfAbsent(sizeKey, () => []);
+          // 저장본에는 번들 퍼즐도 섞여 있으므로(남은 캐시 전체를 저장) 이미
+          // 메모리에 올라온 것과 같은 퍼즐은 건너뛴다. 그렇지 않으면 실행할
+          // 때마다 번들 분량만큼 저장본이 불어난다.
+          final existing = _cache[sizeKey]!.map(_hashPuzzle).toSet();
           for (final puzzle in puzzles) {
             final edgeData = (puzzle as List)
                 .map((row) => (row as List<dynamic>).map((v) => v as int).toList())
                 .toList();
-            _cache[sizeKey]!.add(edgeData);
+            if (existing.add(_hashPuzzle(edgeData))) {
+              _cache[sizeKey]!.add(edgeData);
+            }
           }
         } catch (_) {}
       }

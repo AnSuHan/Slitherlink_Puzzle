@@ -25,10 +25,10 @@ class GameSceneHexagon extends StatefulWidget {
   final String loadKey;
 
   const GameSceneHexagon({
-    Key? key,
+    super.key,
     required this.isContinue,
     required this.loadKey,
-  }) : super(key: key);
+  });
 
   @override
   GameStateHexagon createState() => GameStateHexagon();
@@ -36,7 +36,6 @@ class GameSceneHexagon extends StatefulWidget {
 
 class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserver {
   late HexagonProvider _provider;
-  Timer? _shutdownTimer;
 
   bool _isGenerating = false;
   String _generationStatus = '';
@@ -62,11 +61,6 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
     _initLabelState();
     _loadPuzzle();
 
-    _shutdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_provider.shutdown && mounted && Navigator.canPop(context)) {
-        setState(() => Navigator.of(context).pop());
-      }
-    });
 
     _transformationController = TransformationController();
     _transformationController.addListener(_syncZoom);
@@ -122,7 +116,6 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
 
   @override
   void dispose() {
-    _shutdownTimer?.cancel();
     _transformationController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

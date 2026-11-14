@@ -262,9 +262,11 @@ class Authentication {
   }
 
   bool isEmail(String input) {
-    // RFC 5322에 따른 간단한 이메일 형식 검증
-    final emailRegExp =
-    RegExp(r'^[a-zA-Z\d.]+@[a-zA-Z\d]+\.[a-zA-Z]+$', caseSensitive: false);
+    // 간단한 이메일 형식 검증. 아이디에는 영문/숫자와 . _ - + 등을, 도메인에는
+    // 하이픈과 여러 단계(예: naver.co.kr, school.ac.kr)를 허용한다.
+    final emailRegExp = RegExp(
+        r"^[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+)*"
+        r"@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$");
 
     return emailRegExp.hasMatch(input);
   }

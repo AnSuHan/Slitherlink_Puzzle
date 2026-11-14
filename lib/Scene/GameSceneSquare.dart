@@ -27,8 +27,8 @@ class GameSceneSquare extends StatefulWidget {
   final bool forceNewPuzzle;
 
   const GameSceneSquare({
-    Key? key, required this.isContinue, required this.loadKey, this.testMode = false, this.forceNewPuzzle = false,
-  }) : super(key: key);
+    super.key, required this.isContinue, required this.loadKey, this.testMode = false, this.forceNewPuzzle = false,
+  });
 
   @override
   GameStateSquare createState() => GameStateSquare();
@@ -51,7 +51,6 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
   //provider for using setState in other class
   late SquareProvider _provider;
   late ReadSquare readSquare;
-  Timer? _shutdownTimer;
 
   GameStateSquare({this.isContinue = false, this.loadKey = ""});
 
@@ -98,14 +97,6 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     readSquare = ReadSquare(squareProvider: _provider, context: context);
     loadPuzzle();
 
-    _shutdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      //print("_provider.shutdown : ${_provider.shutdown}, mounted : $mounted, canPop : ${Navigator.canPop(context)}");
-      if (_provider.shutdown && mounted && Navigator.canPop(context)) {
-        setState(() {
-          Navigator.of(context).pop();
-        });
-      }
-    });
 
     _transformationController = TransformationController();
     _transformationController.addListener(_syncZoomFromController);
@@ -166,7 +157,6 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
   @override
   void dispose() {
     // 타이머 취소
-    _shutdownTimer?.cancel();
     _transformationController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

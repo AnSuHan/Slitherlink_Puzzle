@@ -1,6 +1,8 @@
 // ignore_for_file: avoid_print
 /// Pre-generates Slitherlink puzzles and saves them as JSON asset files.
 /// Run: dart run tool/generate_puzzles.dart
+library;
+
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';

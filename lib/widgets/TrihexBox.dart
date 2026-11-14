@@ -26,7 +26,7 @@ class TrihexBox extends StatefulWidget {
   /// fit-to-screen sizing.
   static const double cellSize = 30.0;
 
-  const TrihexBox({Key? key}) : super(key: key);
+  const TrihexBox({super.key});
 
   @override
   TrihexBoxState createState() => TrihexBoxState();

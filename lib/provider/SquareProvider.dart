@@ -993,8 +993,6 @@ class SquareProvider with ChangeNotifier {
     }
     while(_isUpdating != 0) {
       await Future.delayed(const Duration(milliseconds: 10));
-      // ignore: avoid_print
-      print("_isUpdating $_isUpdating");
     }
     await removeHintLine();
     _isUpdating = 1;
@@ -1110,9 +1108,6 @@ class SquareProvider with ChangeNotifier {
         }
         ///TODO : 특정 라인에서 색 변경이 정상적이지 못 함
 
-        // ignore: avoid_print
-        print("★★★★★ oldList : $oldList");
-
         //change old list to new color
         for(int i = 0 ; i < oldList.length ; i++) {
           int oldRow = int.parse(oldList[i][0].toString());
@@ -1142,11 +1137,7 @@ class SquareProvider with ChangeNotifier {
     await _applyConstraints();
     notifyListeners();
     while(_isUpdating != 3) {
-      await Future.delayed(const        // ignore: avoid_print
-        // ignore: avoid_print
- Duration(milliseconds: 50));
-      // ignore: avoid_print
-      print("_isUpdating $_isUpdating");
+      await Future.delayed(const Duration(milliseconds: 50));
     }
     _isUpdating = 0;
 
@@ -1322,7 +1313,7 @@ class SquareProvider with ChangeNotifier {
   ///******************** default setting of making puzzle ********************
   ///**********************************************************************************
   ///**********************************************************************************
-  List<List<SquareBox>> initSquarePuzzle(width, height) {
+  List<List<SquareBox>> initSquarePuzzle(int width, int height) {
     List<List<SquareBox>> puzzle = [];
     List<SquareBox> temp = [];
     int i, j;

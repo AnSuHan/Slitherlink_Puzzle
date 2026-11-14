@@ -26,10 +26,10 @@ class GameSceneTriangle extends StatefulWidget {
   final String loadKey;
 
   const GameSceneTriangle({
-    Key? key,
+    super.key,
     required this.isContinue,
     required this.loadKey,
-  }) : super(key: key);
+  });
 
   @override
   GameStateTriangle createState() => GameStateTriangle();
@@ -37,7 +37,6 @@ class GameSceneTriangle extends StatefulWidget {
 
 class GameStateTriangle extends State<GameSceneTriangle> with WidgetsBindingObserver {
   late TriangleProvider _provider;
-  Timer? _shutdownTimer;
 
   bool isComplete = false;
   bool _isGenerating = false;
@@ -64,11 +63,6 @@ class GameStateTriangle extends State<GameSceneTriangle> with WidgetsBindingObse
     _initLabelState();
     _loadPuzzle();
 
-    _shutdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_provider.shutdown && mounted && Navigator.canPop(context)) {
-        setState(() => Navigator.of(context).pop());
-      }
-    });
 
     _transformationController = TransformationController();
     _transformationController.addListener(_syncZoom);
@@ -153,7 +147,6 @@ class GameStateTriangle extends State<GameSceneTriangle> with WidgetsBindingObse
 
   @override
   void dispose() {
-    _shutdownTimer?.cancel();
     _transformationController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -362,8 +355,8 @@ class GameStateTriangle extends State<GameSceneTriangle> with WidgetsBindingObse
   }
 
   /// Returns a Map with:
-  ///   'answer' : List<List<int>> — toEdgeFormat payload (3 ints per triangle).
-  ///   'clue'   : List<List<int>> — per-triangle displayed hint, `-1` for hidden
+  ///   'answer' : `List<List<int>>` — toEdgeFormat payload (3 ints per triangle).
+  ///   'clue'   : `List<List<int>>` — per-triangle displayed hint, `-1` for hidden
   ///                                (honours Difficulty.hintRatio).
   static Map<String, List<List<int>>> _generateIsolate(Map<String, dynamic> params) {
     int rows = params['rows'];

@@ -948,7 +948,7 @@ class TrihexProvider with ChangeNotifier {
   ///****************** human-like auto solver ******************
   ///**********************************************************************************
   /// Square / Triangle / Hexagon 솔버와 동일 골격이지만 Trihex 는 edgeState 가
-  /// Map<edgeId,int> 라 snapshot/restore 는 Map 복사 한 번이면 끝난다.
+  /// `Map<edgeId,int>` 라 snapshot/restore 는 Map 복사 한 번이면 끝난다.
   /// 추측 frame 도 edgeState snapshot 만 들고 있으면 충분. 정답 oracle 제거 후
   /// 추측+백트래킹이 유일한 풀이 동력이므로 깊이 상한을 크게 둬 완전 탐색을
   /// 보장하고, 무한 루프는 solveHumanLike 의 총 iter 상한으로 막는다.

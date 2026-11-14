@@ -24,13 +24,13 @@ class SquareBox extends StatefulWidget {
   HowToPlayState howToPlay = HowToPlayState();
 
   SquareBox({
-    Key? key,
+    super.key,
     this.isFirstRow = false,
     this.isFirstColumn = false,
     required this.row,
     required this.column,
     this.isHowToPlay = false,
-  }) : super(key: key);
+  });
 
   @override
   SquareBoxStateProvider createState() => SquareBoxStateProvider();

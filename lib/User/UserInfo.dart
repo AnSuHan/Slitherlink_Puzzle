@@ -5,7 +5,7 @@ if (dart.library.html) '../Platform/ExtractDataWeb.dart'; // 조건부 import
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 
 class UserInfo {
   // 디버그 전용 기능은 빌드 모드를 따른다 (릴리스 빌드에서는 항상 꺼짐)
@@ -37,7 +37,8 @@ class UserInfo {
     "button_alignment" : "right"
   };
   static List<String> language = ["english", "korean"];
-  static bool updateContinueWidget = false;
+  /// 이어하기 목록이 바뀔 때마다 값이 증가한다 (메인 화면이 구독해 갱신)
+  static final ValueNotifier<int> continueChanged = ValueNotifier<int>(0);
 
   ///load data from firestore
   static Future<void> init() async {
@@ -116,7 +117,7 @@ class UserInfo {
     continuePuzzle.remove(key);
     continuePuzzleDate.remove(key);
     saveContinuePuzzle();
-    updateContinueWidget = true;
+    continueChanged.value++;
   }
 
   /// save at start in EnterScene.dart & pop at GameSceneStateSquare.dart when complete
