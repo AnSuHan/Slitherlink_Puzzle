@@ -260,12 +260,124 @@ class HexagonProvider with ChangeNotifier {
 
   /// Returns (neighbourRow, neighbourCol, neighbourEdgeIdx) for the shared
   /// edge, or null if the neighbour would fall outside the grid.
+  ///
+  /// 결과는 보드 크기에만 의존하므로 표로 만들어 두고 재사용한다 (자동풀기의
+  /// 가설 전파가 이 함수를 매우 자주 부른다). 반환된 리스트는 읽기 전용이다.
   List<int>? _neighborEdge(int row, int col, int edgeIdx) {
+    _ensureTopology();
+    return _nbTable[(row * cols + col) * 6 + edgeIdx];
+  }
+
+  List<int>? _computeNeighborEdge(int row, int col, int edgeIdx) {
     final delta = (row & 1) == 0 ? _nbEven[edgeIdx] : _nbOdd[edgeIdx];
     final nr = row + delta[0];
     final nc = col + delta[1];
     if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) return null;
     return [nr, nc, (edgeIdx + 3) % 6];
+  }
+
+  // 보드 크기(rows × cols)에만 의존하는 위상 표. 크기가 바뀌면 다시 만든다.
+  int _topoRows = -1;
+  int _topoCols = -1;
+  List<List<int>?> _nbTable = const [];
+  List<int> _canonTable = const [];
+  List<int> _vertexKeyTable = const [];
+  // 이웃 변의 (셀 인덱스, 변 번호). 이웃이 없으면 -1. 셀 인덱스 = r * cols + c.
+  List<int> _nbCellTable = const [];
+  List<int> _nbEdgeTable = const [];
+  // 변 슬롯 양 끝 꼭짓점의 0..n-1 압축 번호와 꼭짓점 개수.
+  List<int> _vertexAIndex = const [];
+  List<int> _vertexBIndex = const [];
+  int _vertexCount = 0;
+  // 공유 변을 한 번만 세기 위한 대표 슬롯 목록 (r, c, e 순서에서 처음 나온 쪽).
+  List<int> _uniqueEdgeSlots = const [];
+  // 꼭짓점별 인접 변을 (셀 인덱스, 변 번호, 이웃 셀 인덱스, 이웃 변 번호) 4개씩
+  // 이어 붙인 표. 순서는 _buildVertexIncidence 의 값 순서와 같다.
+  List<List<int>> _incidenceFlat = const [];
+
+  void _ensureTopology() {
+    if (_topoRows == rows && _topoCols == cols) return;
+    final int n = rows * cols * 6;
+    final List<List<int>?> nb = List<List<int>?>.filled(n, null);
+    final List<int> canon = List<int>.filled(n, 0);
+    final List<int> vkey = List<int>.filled(n, 0);
+    for (int r = 0; r < rows; r++) {
+      for (int c = 0; c < cols; c++) {
+        for (int e = 0; e < 6; e++) {
+          final int i = (r * cols + c) * 6 + e;
+          final other = _computeNeighborEdge(r, c, e);
+          nb[i] = other;
+          final int selfId = (r * 1000 + c) * 10 + e;
+          if (other == null) {
+            canon[i] = selfId;
+          } else {
+            final int otherId = (other[0] * 1000 + other[1]) * 10 + other[2];
+            canon[i] = selfId <= otherId ? selfId : otherId;
+          }
+          final coord = _vertexCoord(r, c, e);
+          vkey[i] = coord[0] * 100000 + coord[1];
+        }
+      }
+    }
+    _nbTable = nb;
+    _canonTable = canon;
+    _vertexKeyTable = vkey;
+    _topoRows = rows;
+    _topoCols = cols;
+
+    final List<int> nbCell = List<int>.filled(n, -1);
+    final List<int> nbEdge = List<int>.filled(n, -1);
+    final Map<int, int> vertexIndex = {};
+    final List<int> va = List<int>.filled(n, 0);
+    final List<int> vb = List<int>.filled(n, 0);
+    final List<int> unique = [];
+    final Set<int> seenCanon = {};
+    for (int i = 0; i < n; i++) {
+      final other = nb[i];
+      if (other != null) {
+        nbCell[i] = other[0] * cols + other[1];
+        nbEdge[i] = other[2];
+      }
+      final int e = i % 6;
+      final int cellBase = i - e;
+      va[i] = vertexIndex.putIfAbsent(vkey[i], () => vertexIndex.length);
+      vb[i] = vertexIndex.putIfAbsent(
+          vkey[cellBase + (e + 1) % 6], () => vertexIndex.length);
+      if (seenCanon.add(canon[i])) unique.add(i);
+    }
+    _nbCellTable = nbCell;
+    _nbEdgeTable = nbEdge;
+    _vertexAIndex = va;
+    _vertexBIndex = vb;
+    _vertexCount = vertexIndex.length;
+    _uniqueEdgeSlots = unique;
+
+    final List<List<int>> flat = [];
+    for (final edges in _buildVertexIncidence().values) {
+      final List<int> row = [];
+      for (final t in edges) {
+        final int i = (t[0] * cols + t[1]) * 6 + t[2];
+        row
+          ..add(t[0] * cols + t[1])
+          ..add(t[2])
+          ..add(nbCell[i])
+          ..add(nbEdge[i]);
+      }
+      flat.add(row);
+    }
+    _incidenceFlat = flat;
+  }
+
+  /// 셀 인덱스(r * cols + c) → 그 셀의 edges 리스트. puzzle 이 다시 만들어질 수
+  /// 있으므로 캐시하지 않고 호출할 때마다 만든다 (셀 수만큼의 참조 복사).
+  List<List<int>> _cellEdgeLists() {
+    final List<List<int>> out = List<List<int>>.filled(rows * cols, const []);
+    for (int r = 0; r < rows; r++) {
+      for (int c = 0; c < cols; c++) {
+        out[r * cols + c] = puzzle[r][c].edges;
+      }
+    }
+    return out;
   }
 
   /// Called when user taps an edge
@@ -311,11 +423,8 @@ class HexagonProvider with ChangeNotifier {
   /// Canonical integer ID for a (potentially shared) edge — lex-min of self
   /// and its neighbour's mirror, so both sides resolve to the same ID.
   int _canonicalEdgeId(int r, int c, int e) {
-    final selfId = (r * 1000 + c) * 10 + e;
-    final nb = _neighborEdge(r, c, e);
-    if (nb == null) return selfId;
-    final otherId = (nb[0] * 1000 + nb[1]) * 10 + nb[2];
-    return selfId <= otherId ? selfId : otherId;
+    _ensureTopology();
+    return _canonTable[(r * cols + c) * 6 + e];
   }
 
   /// In-grid edges incident to vertex (vx, vy), as [r, c, e] tuples (one
@@ -504,7 +613,27 @@ class HexagonProvider with ChangeNotifier {
   /// Builds the vertex-incidence map: for every grid vertex, the list of
   /// unique [r, c, e, canonicalId] tuples for edges meeting at it. Shared
   /// edges are deduplicated by canonical lex-min ID.
+  ///
+  /// 연결표는 보드 크기(rows × cols)에만 의존하고 변의 상태와 무관하므로 한 번
+  /// 만든 것을 재사용한다. 가설 전파가 변 하나를 시험할 때마다 이 표를 다시
+  /// 만들던 것이 자동풀기 시간의 대부분이었다. 반환된 리스트는 읽기 전용이다.
   Map<int, List<List<int>>> _buildVertexIncidence() {
+    final cached = _incidenceCache;
+    if (cached != null && _incidenceRows == rows && _incidenceCols == cols) {
+      return cached;
+    }
+    final built = _computeVertexIncidence();
+    _incidenceCache = built;
+    _incidenceRows = rows;
+    _incidenceCols = cols;
+    return built;
+  }
+
+  Map<int, List<List<int>>>? _incidenceCache;
+  int _incidenceRows = -1;
+  int _incidenceCols = -1;
+
+  Map<int, List<List<int>>> _computeVertexIncidence() {
     final Map<int, List<List<int>>> incident = {};
     for (int r = 0; r < rows; r++) {
       for (int c = 0; c < cols; c++) {
@@ -514,7 +643,7 @@ class HexagonProvider with ChangeNotifier {
           // The two edges of hex (r,c) incident to v[vi] are edge vi and edge (vi+5)%6.
           for (final e in [vi, (vi + 5) % 6]) {
             final list = incident.putIfAbsent(key, () => []);
-            final nb = _neighborEdge(r, c, e);
+            final nb = _computeNeighborEdge(r, c, e);
             int selfId = (r * 1000 + c) * 10 + e;
             int otherId = nb == null ? -1 : (nb[0] * 1000 + nb[1]) * 10 + nb[2];
             int canonical = (otherId == -1 || selfId <= otherId) ? selfId : otherId;
@@ -667,7 +796,13 @@ class HexagonProvider with ChangeNotifier {
   ///   • Contradictions: cell active > num, cell active + undecided < num,
   ///     vertex active > 2, vertex active == 1 with no undecided.
   bool _propagateHypothesis() {
-    final incident = _buildVertexIncidence();
+    _ensureTopology();
+    // 원래 구현과 같은 순서(셀 r,c 순 → 꼭짓점 순, 최대 30회 반복)로 같은
+    // 규칙을 적용한다. 표를 써서 반복마다의 조회·할당 비용만 줄였다.
+    final List<List<int>> cellEdges = _cellEdgeLists();
+    final List<List<int>> incident = _incidenceFlat;
+    final List<int> nbCell = _nbCellTable;
+    final List<int> nbEdge = _nbEdgeTable;
 
     for (int iter = 0; iter < 30; iter++) {
       bool changed = false;
@@ -676,9 +811,11 @@ class HexagonProvider with ChangeNotifier {
         for (int c = 0; c < cols; c++) {
           final num = puzzle[r][c].num;
           if (num < 0) continue;
+          final int ci = r * cols + c;
+          final List<int> edges = cellEdges[ci];
           int active = 0, undecided = 0;
           for (int e = 0; e < 6; e++) {
-            final v = puzzle[r][c].edges[e];
+            final v = edges[e];
             if (v >= 1) {
               active++;
             } else if (v == 0) {
@@ -687,32 +824,32 @@ class HexagonProvider with ChangeNotifier {
           }
           if (active > num) return true;
           if (active + undecided < num) return true;
-          if (active == num && undecided > 0) {
-            for (int e = 0; e < 6; e++) {
-              if (puzzle[r][c].edges[e] == 0) {
-                puzzle[r][c].edges[e] = -1;
-                final nb = _neighborEdge(r, c, e);
-                if (nb != null) puzzle[nb[0]][nb[1]].edges[nb[2]] = -1;
-                changed = true;
-              }
-            }
-          } else if (active + undecided == num && undecided > 0) {
-            for (int e = 0; e < 6; e++) {
-              if (puzzle[r][c].edges[e] == 0) {
-                puzzle[r][c].edges[e] = 1;
-                final nb = _neighborEdge(r, c, e);
-                if (nb != null) puzzle[nb[0]][nb[1]].edges[nb[2]] = 1;
-                changed = true;
-              }
+          if (undecided == 0) continue;
+          int fill;
+          if (active == num) {
+            fill = -1; // 단서 충족 → 남은 변 비활성
+          } else if (active + undecided == num) {
+            fill = 1; // 남은 변을 모두 그어야 단서 충족
+          } else {
+            continue;
+          }
+          final int base = ci * 6;
+          for (int e = 0; e < 6; e++) {
+            if (edges[e] == 0) {
+              edges[e] = fill;
+              final int nc = nbCell[base + e];
+              if (nc >= 0) cellEdges[nc][nbEdge[base + e]] = fill;
+              changed = true;
             }
           }
         }
       }
 
-      for (final edges in incident.values) {
+      for (final List<int> inc in incident) {
+        final int len = inc.length;
         int active = 0, undecided = 0;
-        for (final e in edges) {
-          final v = puzzle[e[0]][e[1]].edges[e[2]];
+        for (int k = 0; k < len; k += 4) {
+          final v = cellEdges[inc[k]][inc[k + 1]];
           if (v >= 1) {
             active++;
           } else if (v == 0) {
@@ -721,33 +858,25 @@ class HexagonProvider with ChangeNotifier {
         }
         if (active > 2) return true;
         if (active == 1 && undecided == 0) return true;
+        if (undecided == 0) continue;
 
-        if (active >= 2 && undecided > 0) {
-          for (final e in edges) {
-            if (puzzle[e[0]][e[1]].edges[e[2]] == 0) {
-              puzzle[e[0]][e[1]].edges[e[2]] = -1;
-              final nb = _neighborEdge(e[0], e[1], e[2]);
-              if (nb != null) puzzle[nb[0]][nb[1]].edges[nb[2]] = -1;
-              changed = true;
-            }
-          }
-        } else if (active == 0 && undecided > 0 && undecided < 2) {
-          for (final e in edges) {
-            if (puzzle[e[0]][e[1]].edges[e[2]] == 0) {
-              puzzle[e[0]][e[1]].edges[e[2]] = -1;
-              final nb = _neighborEdge(e[0], e[1], e[2]);
-              if (nb != null) puzzle[nb[0]][nb[1]].edges[nb[2]] = -1;
-              changed = true;
-            }
-          }
+        int fill;
+        if (active >= 2) {
+          fill = -1; // 차수 2 충족 → 남은 변 비활성
+        } else if (active == 0 && undecided < 2) {
+          fill = -1; // 차수 2 에 도달할 수 없음
         } else if (active == 1 && undecided == 1) {
-          for (final e in edges) {
-            if (puzzle[e[0]][e[1]].edges[e[2]] == 0) {
-              puzzle[e[0]][e[1]].edges[e[2]] = 1;
-              final nb = _neighborEdge(e[0], e[1], e[2]);
-              if (nb != null) puzzle[nb[0]][nb[1]].edges[nb[2]] = 1;
-              changed = true;
-            }
+          fill = 1; // 차수 2 를 채우려면 남은 한 변을 그어야 함
+        } else {
+          continue;
+        }
+        for (int k = 0; k < len; k += 4) {
+          final List<int> edges = cellEdges[inc[k]];
+          if (edges[inc[k + 1]] == 0) {
+            edges[inc[k + 1]] = fill;
+            final int nc = inc[k + 2];
+            if (nc >= 0) cellEdges[nc][inc[k + 3]] = fill;
+            changed = true;
           }
         }
       }
@@ -764,8 +893,8 @@ class HexagonProvider with ChangeNotifier {
   }
 
   int _vertexKey(int r, int c, int vi) {
-    final coord = _vertexCoord(r, c, vi);
-    return coord[0] * 100000 + coord[1];
+    _ensureTopology();
+    return _vertexKeyTable[(r * cols + c) * 6 + vi];
   }
 
   /// 그어진 변(>=1)들의 연결 성분을 union-find 로 추적해 전역 고리 위상을
@@ -774,57 +903,63 @@ class HexagonProvider with ChangeNotifier {
   /// false. cell/vertex 차수만 보는 [_isStateConsistent] 가 못 잡는 분리 고리를
   /// 잡아 솔버가 막다른 분기에서 backtrack 하도록 한다.
   bool _hasInconsistentLoopTopology() {
-    final Map<int, int> parent = {};
+    _ensureTopology();
+    final int nV = _vertexCount;
+    final List<int> parent = List<int>.generate(nV, (i) => i);
+    final List<int> deg = List<int>.filled(nV, 0);
     int find(int x) {
-      parent.putIfAbsent(x, () => x);
       int root = x;
       while (parent[root] != root) {
-        root = parent[root]!;
+        root = parent[root];
       }
       while (parent[x] != root) {
-        final next = parent[x]!;
+        final next = parent[x];
         parent[x] = root;
         x = next;
       }
       return root;
     }
 
-    final Map<int, int> deg = {};
-    final Set<int> seen = {};
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
-        for (int e = 0; e < 6; e++) {
-          if (puzzle[r][c].edges[e] < 1) continue;
-          final canon = _canonicalEdgeId(r, c, e);
-          if (!seen.add(canon)) continue;
-          final va = _vertexKey(r, c, e);
-          final vb = _vertexKey(r, c, (e + 1) % 6);
-          deg[va] = (deg[va] ?? 0) + 1;
-          deg[vb] = (deg[vb] ?? 0) + 1;
-          final ra = find(va);
-          final rb = find(vb);
-          if (ra != rb) parent[ra] = rb;
-        }
-      }
+    final List<int> va = _vertexAIndex;
+    final List<int> vb = _vertexBIndex;
+    bool any = false;
+    // 공유 변은 양쪽 셀에 같은 값이 들어 있으므로 대표 슬롯만 본다.
+    for (final int i in _uniqueEdgeSlots) {
+      final int cell = i ~/ 6;
+      if (puzzle[cell ~/ cols][cell % cols].edges[i % 6] < 1) continue;
+      any = true;
+      final int a = va[i];
+      final int b = vb[i];
+      deg[a]++;
+      deg[b]++;
+      final ra = find(a);
+      final rb = find(b);
+      if (ra != rb) parent[ra] = rb;
     }
-    if (deg.isEmpty) return false;
+    if (!any) return false;
 
-    final Map<int, bool> closedFlag = {};
-    for (final v in deg.keys) {
-      final root = find(v);
-      final bool d2 = deg[v] == 2;
-      if (!closedFlag.containsKey(root)) {
-        closedFlag[root] = d2;
-      } else if (!d2) {
-        closedFlag[root] = false;
+    // 성분별 상태: 0 = 없음, 1 = 모든 정점 degree 2 (닫힌 고리), 2 = 열린 성분
+    final List<int> state = List<int>.filled(nV, 0);
+    for (int v = 0; v < nV; v++) {
+      final int d = deg[v];
+      if (d == 0) continue;
+      final int root = find(v);
+      if (d != 2) {
+        state[root] = 2;
+      } else if (state[root] == 0) {
+        state[root] = 1;
       }
     }
     int closed = 0;
-    for (final f in closedFlag.values) {
-      if (f) closed++;
+    int components = 0;
+    for (int v = 0; v < nV; v++) {
+      final int st = state[v];
+      if (st == 0) continue;
+      components++;
+      if (st == 1) closed++;
     }
     if (closed >= 2) return true;
-    if (closed == 1 && closedFlag.length > 1) return true;
+    if (closed == 1 && components > 1) return true;
     return false;
   }
 
