@@ -1074,6 +1074,27 @@ SquareStateSolveResult solveSquareFromState(
   return SquareStateSolveResult(null, dfs.budgetExhausted);
 }
 
+/// compute() 진입점 — [solveSquareFromState] 를 백그라운드 isolate 에서 실행해
+/// 힌트 탐색이 UI 스레드를 멈추지 않게 한다. 결과는 isolate 경계를 넘길 수 있게
+/// Map 으로 돌려준다: `{'solution': List<List<int>>?, 'inconclusive': bool}`.
+Map<String, dynamic> solveSquareFromStateIsolate(Map<String, dynamic> params) {
+  List<List<int>> grid(Object? v) =>
+      (v as List).map((r) => List<int>.from(r as List)).toList();
+  final int? tbMs = params['timeBudgetMs'] as int?;
+  final result = solveSquareFromState(
+    grid(params['nums']),
+    params['rows'] as int,
+    params['cols'] as int,
+    grid(params['start']),
+    nodeLimit: params['nodeLimit'] as int?,
+    timeBudget: tbMs == null ? null : Duration(milliseconds: tbMs),
+  );
+  return <String, dynamic>{
+    'solution': result.solution,
+    'inconclusive': result.inconclusive,
+  };
+}
+
 /// compute() 진입점 — solveSquareFromClues 를 백그라운드 isolate 에서 실행해
 /// 자동풀기의 동기 DFS 추론이 UI 스레드를 블로킹(앱 멈춤)하지 않게 한다.
 /// 큰 보드에서 nodeLimit/timeBudget 까지 도는 동안에도 화면이 응답을 유지한다.

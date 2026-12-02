@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'dense_solution_search.dart';
+
 import '../Platform/ExtractData.dart'
   if (dart.library.html) '../Platform/ExtractDataWeb.dart';
 import '../ThemeColor.dart';
@@ -100,6 +102,10 @@ class HexagonProvider with ChangeNotifier {
   }
 
   Future<void> init() async {
+    // 새 보드를 올린다 — 이전 보드에서 돌던 힌트 탐색 결과는 버린다.
+    _hintToken++;
+    _wrongHintRestore.clear();
+    _hintCanvasPos = null;
     _buildPuzzle();
     // 갓 로드된 보드는 단서만 보여준다. 여기서 _applyConstraints 의 look-ahead
     // 추론까지 돌리면, 풀 수 없는 대량의 edge 가 즉시 -1 로 칠해지면서 남은
@@ -1066,6 +1072,9 @@ class HexagonProvider with ChangeNotifier {
 
   Future<void> undo() async {
     if (_undoStack.isEmpty) return;
+    // 진행 중인 힌트 탐색을 버리고 힌트 표시를 지운다. 안 그러면 3초 탐색이
+    // 끝난 뒤 바뀌기 전 보드 기준의 결과가 되돌린 보드 위에 칠해진다.
+    _clearHintMarks();
     _redoStack.add(submit.map((r) => List<int>.from(r)).toList());
     submit = _undoStack.removeLast();
     _applySubmit();
@@ -1076,6 +1085,9 @@ class HexagonProvider with ChangeNotifier {
 
   Future<void> redo() async {
     if (_redoStack.isEmpty) return;
+    // 진행 중인 힌트 탐색을 버리고 힌트 표시를 지운다. 안 그러면 3초 탐색이
+    // 끝난 뒤 바뀌기 전 보드 기준의 결과가 되돌린 보드 위에 칠해진다.
+    _clearHintMarks();
     _undoStack.add(submit.map((r) => List<int>.from(r)).toList());
     submit = _redoStack.removeLast();
     _applySubmit();
@@ -1094,6 +1106,7 @@ class HexagonProvider with ChangeNotifier {
         await Future.delayed(const Duration(milliseconds: 30));
       }
     }
+    _clearHintMarks(); // 진행 중인 힌트 탐색 무효화 + 힌트 표시 제거
     _undoStack.clear();
     _redoStack.clear();
     for (int r = 0; r < rows; r++) {
@@ -1121,71 +1134,234 @@ class HexagonProvider with ChangeNotifier {
   // 한다. 단서를 가린 퍼즐은 해가 여러 개일 수 있어, 정답 기준 힌트는 다른
   // 올바른 풀이로 가던 플레이어에게 지금 선들과 충돌하는 변을 알려 주었다.
 
-  static const int _hintSolved = 0;
-  static const int _hintUnsolvable = 1;
-  static const int _hintInconclusive = 2;
-  int _hintSearchStatus = _hintInconclusive;
-
   /// 잘못된 선(-5)으로 표시한 변의 원래 값. [r, c, e, 원래 값].
   final List<List<int>> _wrongHintRestore = [];
 
-  /// 현재 보드 상태에서 출발해 (그어 둔 선과 X 표시를 그대로 둔 채) 풀이를 하나
-  /// 찾는다. 찾으면 그 풀이의 edge 스냅샷을, 못 찾으면 null 을 돌려주고 결과는
-  /// [_hintSearchStatus] 에 남긴다. 보드는 호출 전 상태로 되돌린다.
-  ///
-  /// 탐색 도중 화면이 다시 그려지거나 입력이 끼어들면 안 되므로 UI 에 양보하지
-  /// 않고 짧은 시간 예산 안에서 동기로 돈다.
-  List<List<List<int>>>? _searchSolutionFromCurrent(Duration budget) {
-    final sw = Stopwatch()..start();
-    final outer = _snapshotEdges();
-    final List<List<dynamic>> stack = []; // [snapshot, r, c, e]
-    List<List<List<int>>>? solution;
-    _hintSearchStatus = _hintUnsolvable;
-    int noProg = 0;
-    while (true) {
-      if (noProg > 3000 || sw.elapsed > budget) {
-        _hintSearchStatus = _hintInconclusive;
-        break;
+  /// 힌트 탐색 세대 번호. 힌트 표시를 지울 때(= 새 입력 / 새 힌트 요청)마다
+  /// 올라가서, 진행 중이던 탐색이 자기 결과를 버리게 한다.
+  int _hintToken = 0;
+
+  /// 현재 변 값을 슬롯 번호((r * cols + c) * 6 + e) 순서의 배열로 읽는다.
+  List<int> _readDenseVals() {
+    final List<int> vals = List<int>.filled(rows * cols * 6, 0);
+    for (int r = 0; r < rows; r++) {
+      for (int c = 0; c < cols; c++) {
+        final List<int> edges = puzzle[r][c].edges;
+        final int base = (r * cols + c) * 6;
+        for (int e = 0; e < 6; e++) {
+          vals[base + e] = edges[e];
+        }
       }
-      _propagateDirect();
-      if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
-        if (stack.isEmpty) break;
-        final f = stack.removeLast();
-        _restoreEdges(f[0] as List<List<List<int>>>);
-        _setEdgeBoth(f[1] as int, f[2] as int, f[3] as int, -1);
-        continue;
-      }
-      if (_isPuzzleSolvedLocal()) {
-        solution = _snapshotEdges();
-        _hintSearchStatus = _hintSolved;
-        break;
-      }
-      final List<int>? draw = _findForcedDrawByContradiction();
-      if (draw != null) {
-        _setEdgeBoth(draw[0], draw[1], draw[2], 1);
-        noProg = 0;
-        continue;
-      }
-      final List<int>? dis = _findForcedDisableByContradiction();
-      if (dis != null) {
-        _setEdgeBoth(dis[0], dis[1], dis[2], -1);
-        noProg = 0;
-        continue;
-      }
-      final List<int>? guess = _pickHighestImpactGuess();
-      if (guess == null) {
-        if (stack.isEmpty) break;
-        final f = stack.removeLast();
-        _restoreEdges(f[0] as List<List<List<int>>>);
-        _setEdgeBoth(f[1] as int, f[2] as int, f[3] as int, -1);
-        continue;
-      }
-      stack.add([_snapshotEdges(), guess[0], guess[1], guess[2]]);
-      _setEdgeBoth(guess[0], guess[1], guess[2], 1);
-      noProg++;
     }
-    _restoreEdges(outer);
-    return solution;
+    return vals;
+  }
+
+  /// [_propagateHypothesis] 와 같은 규칙·같은 순서를, 보드가 아니라 슬롯 배열
+  /// [vals] 위에서 적용한다 (힌트 탐색용 — 화면의 보드를 건드리지 않는다).
+  /// 모순이면 true.
+  bool _propagateHypothesisOn(List<int> vals) {
+    final List<List<int>> incident = _incidenceFlat;
+    final List<int> nbCell = _nbCellTable;
+    final List<int> nbEdge = _nbEdgeTable;
+
+    for (int iter = 0; iter < 30; iter++) {
+      bool changed = false;
+
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+          final num = puzzle[r][c].num;
+          if (num < 0) continue;
+          final int base = (r * cols + c) * 6;
+          int active = 0, undecided = 0;
+          for (int e = 0; e < 6; e++) {
+            final v = vals[base + e];
+            if (v >= 1) {
+              active++;
+            } else if (v == 0) {
+              undecided++;
+            }
+          }
+          if (active > num) return true;
+          if (active + undecided < num) return true;
+          if (undecided == 0) continue;
+          int fill;
+          if (active == num) {
+            fill = -1;
+          } else if (active + undecided == num) {
+            fill = 1;
+          } else {
+            continue;
+          }
+          for (int e = 0; e < 6; e++) {
+            final int k = base + e;
+            if (vals[k] == 0) {
+              vals[k] = fill;
+              final int nc = nbCell[k];
+              if (nc >= 0) vals[nc * 6 + nbEdge[k]] = fill;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      for (final List<int> inc in incident) {
+        final int len = inc.length;
+        int active = 0, undecided = 0;
+        for (int j = 0; j < len; j += 4) {
+          final v = vals[inc[j] * 6 + inc[j + 1]];
+          if (v >= 1) {
+            active++;
+          } else if (v == 0) {
+            undecided++;
+          }
+        }
+        if (active > 2) return true;
+        if (active == 1 && undecided == 0) return true;
+        if (undecided == 0) continue;
+
+        int fill;
+        if (active >= 2) {
+          fill = -1;
+        } else if (active == 0 && undecided < 2) {
+          fill = -1;
+        } else if (active == 1 && undecided == 1) {
+          fill = 1;
+        } else {
+          continue;
+        }
+        for (int j = 0; j < len; j += 4) {
+          final int k = inc[j] * 6 + inc[j + 1];
+          if (vals[k] == 0) {
+            vals[k] = fill;
+            final int nc = inc[j + 2];
+            if (nc >= 0) vals[nc * 6 + inc[j + 3]] = fill;
+            changed = true;
+          }
+        }
+      }
+
+      if (!changed) {
+        final c = _loopCountsOn(vals);
+        if (c[0] >= 2 || (c[0] == 1 && c[1] > 1)) return true;
+        break;
+      }
+    }
+    return false;
+  }
+
+  /// 그어진 변(>=1)의 연결 성분을 세어 [닫힌 고리 수, 전체 성분 수] 를 돌려준다.
+  List<int> _loopCountsOn(List<int> vals) {
+    final int nV = _vertexCount;
+    final List<int> parent = List<int>.generate(nV, (i) => i);
+    final List<int> deg = List<int>.filled(nV, 0);
+    int find(int x) {
+      int root = x;
+      while (parent[root] != root) {
+        root = parent[root];
+      }
+      while (parent[x] != root) {
+        final next = parent[x];
+        parent[x] = root;
+        x = next;
+      }
+      return root;
+    }
+
+    final List<int> va = _vertexAIndex;
+    final List<int> vb = _vertexBIndex;
+    for (final int i in _uniqueEdgeSlots) {
+      if (vals[i] < 1) continue;
+      final int a = va[i];
+      final int b = vb[i];
+      deg[a]++;
+      deg[b]++;
+      final ra = find(a);
+      final rb = find(b);
+      if (ra != rb) parent[ra] = rb;
+    }
+    final List<int> state = List<int>.filled(nV, 0);
+    for (int v = 0; v < nV; v++) {
+      final int d = deg[v];
+      if (d == 0) continue;
+      final int root = find(v);
+      if (d != 2) {
+        state[root] = 2;
+      } else if (state[root] == 0) {
+        state[root] = 1;
+      }
+    }
+    int closed = 0;
+    int components = 0;
+    for (int v = 0; v < nV; v++) {
+      if (state[v] == 0) continue;
+      components++;
+      if (state[v] == 1) closed++;
+    }
+    return [closed, components];
+  }
+
+  /// 슬롯 배열이 올바른 풀이인지: 닫힌 고리 정확히 하나 + 보이는 단서 충족.
+  bool _isSolvedOn(List<int> vals) {
+    final c = _loopCountsOn(vals);
+    if (c[0] != 1 || c[1] != 1) return false;
+    for (int r = 0; r < rows; r++) {
+      for (int col = 0; col < cols; col++) {
+        final int num = puzzle[r][col].num;
+        if (num < 0) continue;
+        final int base = (r * cols + col) * 6;
+        int active = 0;
+        for (int e = 0; e < 6; e++) {
+          if (vals[base + e] >= 1) active++;
+        }
+        if (active != num) return false;
+      }
+    }
+    return true;
+  }
+
+  /// 분기할 미정 변의 슬롯. 그어진 선의 끝(차수 1 인 꼭짓점)에 붙은 변을 우선해
+  /// 고리를 이어 가는 방향으로 탐색한다. 미정 변이 없으면 -1.
+  int _pickBranchOn(List<int> vals) {
+    int first = -1;
+    for (final List<int> inc in _incidenceFlat) {
+      int active = 0;
+      int candidate = -1;
+      for (int j = 0; j < inc.length; j += 4) {
+        final int k = inc[j] * 6 + inc[j + 1];
+        final v = vals[k];
+        if (v >= 1) {
+          active++;
+        } else if (v == 0 && candidate < 0) {
+          candidate = k;
+        }
+      }
+      if (candidate < 0) continue;
+      if (active == 1) return candidate;
+      if (first < 0) first = candidate;
+    }
+    return first;
+  }
+
+  void _assignOn(List<int> vals, int slot, int value) {
+    vals[slot] = value;
+    final int nc = _nbCellTable[slot];
+    if (nc >= 0) vals[nc * 6 + _nbEdgeTable[slot]] = value;
+  }
+
+  /// 현재 보드 상태에서 출발해 (그어 둔 선과 X 표시를 그대로 둔 채) 이어지는 풀이를
+  /// 하나 찾는다. 보드의 사본 위에서 잘게 나눠 돌기 때문에 화면이 멈추지 않는다.
+  Future<DenseSearchResult> _searchSolutionFromCurrent(
+      List<int> start, int token) {
+    return searchDenseSolution(
+      start: start,
+      propagate: _propagateHypothesisOn,
+      isSolved: _isSolvedOn,
+      pickBranch: _pickBranchOn,
+      assign: _assignOn,
+      probeSlots: _uniqueEdgeSlots,
+      budget: const Duration(seconds: 3),
+      isCancelled: () => token != _hintToken,
+    );
   }
 
   void _markHintEdge(int r, int c, int e) {
@@ -1211,26 +1387,31 @@ class HexagonProvider with ChangeNotifier {
   Future<void> showHint(BuildContext context) async {
     _clearHintMarks();
     if (rows == 0) return;
+    _ensureTopology();
+    final int token = _hintToken;
+    final List<int> base = _readDenseVals();
 
     // 1) 지금 선들에서 이어지는 풀이가 있으면, 그 풀이에서 아직 안 그은 변을 알려 준다.
-    final solution =
-        _searchSolutionFromCurrent(const Duration(milliseconds: 600));
+    final result = await _searchSolutionFromCurrent(base, token);
+    if (result.cancelled || token != _hintToken) return; // 그 사이 보드가 바뀜
+    // 토큰을 올리지 않는 경로로 보드가 바뀌었을 수도 있으니, 결과를 쓰기 직전에
+    // 지금 보드가 탐색 시작 시점(base)과 같은지 한 번 더 확인한다. 다르면 낡은
+    // 결과로 사용자가 그은 선을 덮어쓰거나 맞는 선을 잘못된 선으로 표시하게 된다.
+    if (!denseValsEqual(_readDenseVals(), base)) return;
+    final solution = result.solution;
     if (solution != null) {
-      for (int r = 0; r < rows; r++) {
-        for (int c = 0; c < cols; c++) {
-          for (int e = 0; e < 6; e++) {
-            if (solution[r][c][e] >= 1 && puzzle[r][c].edges[e] < 1) {
-              _markHintEdge(r, c, e);
-              return;
-            }
-          }
+      for (int k = 0; k < base.length; k++) {
+        if (solution[k] >= 1 && base[k] < 1) {
+          final int cell = k ~/ 6;
+          _markHintEdge(cell ~/ cols, cell % cols, k % 6);
+          return;
         }
       }
       return; // 이미 완성된 상태
     }
 
     // 2) 지금 선들로는 풀 수 없다 → 저장된 정답에 없는 그어 둔 변을 잘못된 선으로 표시.
-    if (_hintSearchStatus == _hintUnsolvable) {
+    if (!result.inconclusive) {
       for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {
           for (int e = 0; e < 6; e++) {
@@ -1274,6 +1455,7 @@ class HexagonProvider with ChangeNotifier {
   }
 
   void _clearHintMarks() {
+    _hintToken++;
     for (final w in _wrongHintRestore) {
       if (w[0] < rows && w[1] < cols && puzzle[w[0]][w[1]].edges[w[2]] == -5) {
         puzzle[w[0]][w[1]].edges[w[2]] = w[3];
@@ -1287,6 +1469,15 @@ class HexagonProvider with ChangeNotifier {
             puzzle[r][c].edges[e] = 0;
           }
         }
+      }
+    }
+    // submit 에도 힌트 표시가 들어가 있을 수 있다 (힌트가 보이는 동안
+    // snapshotSubmit 등으로 읽은 경우). 그대로 두면 다음 입력이 그 값을 되돌리기
+    // 스택에 넣어, 되돌리기 때 지난 힌트 표시가 되살아난다 → 보드 값으로 맞춘다.
+    for (int r = 0; r < rows && r < submit.length; r++) {
+      final List<int> row = submit[r];
+      for (int k = 0; k < row.length && k < cols * 6; k++) {
+        if (row[k] == -3 || row[k] == -5) row[k] = puzzle[r][k ~/ 6].edges[k % 6];
       }
     }
     _hintCanvasPos = null;
@@ -1348,6 +1539,9 @@ class HexagonProvider with ChangeNotifier {
   /// [stepDelay] 한 수와 다음 수 사이의 대기. 기본 0 (지연 없음).
   Future<void> solveHumanLike({Duration stepDelay = Duration.zero}) async {
     if (_solverRunning) return;
+    // 힌트 표시(-3/-5)가 남아 있으면 첫 추론이 -3 을 "그을 수 없는 변" 으로
+    // 취급하고, 아래 스냅샷에 담겨 실패 복원 때 힌트 표시가 되살아난다.
+    _clearHintMarks();
     _solverRunning = true;
     _solverShouldStop = false;
     _solverStatus = "solver_running";

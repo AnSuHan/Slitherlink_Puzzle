@@ -131,7 +131,11 @@ Triangle normal 9/9 보드).
 2. 현재 상태(그어 둔 선, X 표시, 자동 비활성)를 그대로 둔 채 풀이를 하나 탐색
    - Triangle/Hexagon/Trihex: `_searchSolutionFromCurrent()` — 자동풀기와 같은 추론 + 추측 + 백트래킹
    - Square: `solveSquareFromState()` (square_propagation_core)
-   - 화면 갱신·입력이 끼어들지 않도록 동기로 돌며 시간 예산은 600ms
+   - 시간 예산은 3초이고, 탐색하는 동안에도 화면은 멈추지 않는다 (사용자가 계속 입력할 수 있다)
+     - Triangle/Hexagon/Trihex: `searchDenseSolution()` (dense_solution_search.dart) 이 보드의
+       사본 배열 위에서만 탐색하고, 약 8ms 마다 UI 에 한 번씩 양보한다 (잘게 나눠 돌기)
+     - Square: `compute()` 로 백그라운드 isolate 에서 돈다 (웹은 compute 가 메인 스레드에서
+       동기로 돌므로 예산 600ms)
 3. **풀이를 찾음** → 그 풀이에서 아직 안 그은 변 하나에 `-3` (그어야 할 선) 표시
 4. **풀이가 없음** (지금 선들로는 풀 수 없음) → 저장된 정답에 없는 그어 둔 변에 `-5` (잘못된 선) 표시
 5. **시간 안에 결론을 못 냄** (큰 보드) 또는 4에서 표시할 변이 없음 →
@@ -146,15 +150,42 @@ Triangle normal 9/9 보드).
 Triangle/Hexagon/Trihex 는 `-5` 로 표시했던 변의 원래 값(색)을 기억해 두었다가 되돌린다 —
 표시가 사라져도 그어 둔 선은 지워지지 않는다.
 
+### 낡은 탐색 결과 버리기
+
+탐색이 최대 3초 동안 화면을 막지 않고 돌기 때문에, 그 사이 보드가 바뀔 수 있다.
+탐색이 끝났을 때 바뀌기 전 보드 기준의 결과를 그대로 칠하면, 사용자가 그은 선이 `-3` 으로
+덮였다가 힌트가 사라질 때 `0` 으로 지워지거나(되돌리기 기록에도 남지 않음), 맞는 선이
+`-5` 로 표시될 수 있다. 그래서 두 겹으로 막는다.
+
+1. **세대 번호** — Triangle/Hexagon/Trihex 는 `_hintToken`, Square 는 `_hintGeneration`.
+   힌트 표시를 지울 때(`_clearHintMarks()` / `removeHintLine()`)마다 올라가고, 탐색은
+   자기 번호가 바뀌었으면 중간에 멈추거나 결과를 버린다. Triangle/Hexagon/Trihex 에서 보드를 바꾸는 진입점은 모두
+   힌트 표시를 먼저 지운다: 사용자 입력(`updateEdge`), `undo()`, `redo()`, `restart()`,
+   책갈피 불러오기(`applyBookmarkSubmit`), 자동풀기 시작(`solveHumanLike`).
+   새 보드를 올리는 `init()` 도 번호를 올린다.
+2. **보드 비교** — 결과를 쓰기 직전에 지금 보드를 탐색 시작 시점의 스냅샷(`base`)과 비교해
+   하나라도 다르면 버린다 (Triangle/Hexagon/Trihex: `denseValsEqual(_readDenseVals(), base)`,
+   Square: `buildWorkingFromEdges` 결과 비교). 1번을 거치지 않는 경로로 보드가 바뀌어도
+   낡은 결과가 칠해지지 않는다.
+
+또한 Triangle/Hexagon 은 힌트 표시를 지울 때 `submit` 배열에 남아 있던 `-3`/`-5` 도 보드
+값으로 되돌린다. 남겨 두면 다음 입력이 그 값을 되돌리기 스택에 넣어, 되돌리기 때 지난 힌트
+표시가 되살아난다.
+
+자동풀기(`solveHumanLike`)는 시작할 때 힌트 표시를 지운다. 남겨 두면 첫 추론이 `-3` 을
+"그을 수 없는 변" 으로 취급하고, 솔버 시작 스냅샷에 담겨 실패 복원 때 힌트 표시가 되살아난다.
+
 ### 응답 시간과 한계
 
-빈 보드에서 힌트 한 번 (PC 측정, ms): 6x6 은 전 도형 200 미만. 10x10 은 Hexagon 200~240,
-Square 60 이하, Triangle 260~600, Trihex 600. 15x15 는 대부분 600 (예산 소진).
-600 은 예산을 다 쓰고 5번으로 넘어갔다는 뜻이다. 즉 큰 보드에서는 "이어지는 풀이" 대신
+예산(3초)을 다 쓰면 5번으로 넘어간다. 즉 큰 보드에서는 "이어지는 풀이" 대신
 "확정되는 변 → 저장된 정답" 순서의 대체 경로가 쓰일 수 있고, 마지막 단계는 예전 힌트와
 같은 한계를 가진다. 휴대폰은 PC 보다 느려 더 작은 보드에서도 예산을 넘길 수 있다.
+(참고: 예산이 동기 600ms 이던 때의 PC 측정 — 빈 보드 힌트 한 번이 6x6 은 전 도형 200ms 미만,
+10x10 은 Hexagon 200~240, Square 60 이하, Triangle 260~600, Trihex 600, 15x15 는 대부분 예산 소진.)
 
-검증: `test/hint_follows_current_solution_test.dart`
+검증: `test/hint_follows_current_solution_test.dart` (탐색 도중 되돌리기·다시 실행·입력 시
+낡은 결과를 버리는지 포함), `test/dense_solution_search_test.dart` (풀이 있음 / 없음 /
+시간 초과 / 취소)
 
 ---
 

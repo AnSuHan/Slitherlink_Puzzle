@@ -79,7 +79,7 @@ void main() {
       return p;
     }
 
-    testWidgets('다른 올바른 풀이를 변 하나 남긴 상태: 힌트는 그 풀이의 변을 가리킨다',
+    testWidgets('다른 올바른 풀이를 변 하나 남긴 상태: 힌트를 따라가면 그은 선을 지우지 않고 완성된다',
         (tester) async {
       final ctx = await pumpContext(tester);
       int altBoards = 0;
@@ -100,22 +100,36 @@ void main() {
               reason: 'seed=$seed: 보드 상태가 올라가야 한다');
           await p.updateEdge(altOnly[0], altOnly[1] ~/ 6, altOnly[1] % 6, 0);
 
+          final before = drawn(p.snapshotSubmit());
+
           await p.showHint(ctx);
           final after = p.snapshotSubmit();
-          final hints = slotsWith(after, -3);
+          var hints = slotsWith(after, -3);
           expect(hints, isNotEmpty, reason: 'seed=$seed: 힌트가 나와야 한다');
-          for (final h in hints) {
-            expect(alt[h[0]][h[1]], 1,
-                reason: 'seed=$seed: 힌트 (${h[0]},${h[1]}) 는 플레이어 풀이의 변이어야 한다');
-          }
           expect(slotsWith(after, -5), isEmpty,
               reason: 'seed=$seed: 올바른 선을 잘못됐다고 표시하면 안 된다');
-          // 그어 둔 선은 그대로여야 한다
-          for (int r = 0; r < alt.length; r++) {
-            for (int k = 0; k < alt[r].length; k++) {
-              if (alt[r][k] == 1 && !(r == altOnly[0] && k == altOnly[1])) {
-                final v = after[r][k];
-                expect(v >= 1 || v == -3, isTrue, reason: 'seed=$seed ($r,$k)=$v');
+
+          // 힌트를 계속 따라가면, 그어 둔 선을 하나도 지우지 않고 완성돼야 한다.
+          // (남은 변을 잇는 방법이 하나가 아닐 수 있어 "지운 그 변" 이라고 못박지 않는다)
+          int steps = 0;
+          while (!p.shutdown && steps < 60) {
+            expect(hints, isNotEmpty, reason: 'seed=$seed step=$steps: 힌트가 나와야 한다');
+            final h = hints.first;
+            await p.updateEdge(h[0], h[1] ~/ 6, h[1] % 6, 1);
+            steps++;
+            if (p.shutdown) break;
+            await p.showHint(ctx);
+            final marked = p.snapshotSubmit();
+            expect(slotsWith(marked, -5), isEmpty,
+                reason: 'seed=$seed step=$steps: 올바른 선을 잘못됐다고 표시하면 안 된다');
+            hints = slotsWith(marked, -3);
+          }
+          expect(p.shutdown, isTrue, reason: 'seed=$seed: 힌트를 따라가면 완성돼야 한다');
+          final end = drawn(p.snapshotSubmit());
+          for (int r = 0; r < before.length; r++) {
+            for (int k = 0; k < before[r].length; k++) {
+              if (before[r][k] == 1) {
+                expect(end[r][k], 1, reason: 'seed=$seed: 그어 둔 선 ($r,$k) 이 유지돼야 한다');
               }
             }
           }
@@ -195,6 +209,65 @@ void main() {
       });
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
     }, timeout: timeout);
+
+    testWidgets('힌트 탐색 도중 되돌리기·다시 실행: 낡은 결과로 그은 선을 덮거나 표시를 남기지 않는다',
+        (tester) async {
+      final ctx = await pumpContext(tester);
+      await tester.runAsync(() async {
+        final answer =
+            HexagonGenerator(5, 5, seed: 1).generateSolution().toEdgeFormat();
+        final p = await newBoard(ctx, answer, 'normal');
+        List<List<int>> marks(int v) => slotsWith(p.snapshotSubmit(), v);
+
+        /// 지금 상태의 힌트 변 하나 (표시는 지운다).
+        Future<List<int>> hint() async {
+          await p.showHint(ctx);
+          final hs = marks(-3);
+          expect(hs, isNotEmpty);
+          final h = hs.first;
+          await p.removeHintLine();
+          return h;
+        }
+
+        Future<void> draw(List<int> s) => p.updateEdge(s[0], s[1] ~/ 6, s[1] % 6, 1);
+
+        final a = await hint();
+        await draw(a);
+        final h = await hint(); // 상태 {a} 에서의 힌트
+        await draw(h); // 상태 {a, h}
+
+        // (1) 탐색 시작(기다리지 않음) → 되돌리기. base={a, h} 기준 결과는 버려져야 한다.
+        final pendingUndo = p.showHint(ctx);
+        await p.undo(); // 상태 {a}
+        await pendingUndo;
+        expect(marks(-3), isEmpty, reason: '되돌린 뒤 낡은 힌트가 칠해지면 안 된다');
+        expect(marks(-5), isEmpty, reason: '되돌린 뒤 낡은 잘못된 선 표시가 나오면 안 된다');
+        expect(p.snapshotSubmit()[a[0]][a[1]], greaterThanOrEqualTo(1));
+
+        // (2) 탐색 시작(기다리지 않음) → 다시 실행. base={a} 기준 결과는 h 를 -3 으로
+        //     표시하려 하지만, 그 사이 h 는 다시 그어진 사용자 선이다.
+        final pendingRedo = p.showHint(ctx);
+        await p.redo(); // 상태 {a, h}
+        await pendingRedo;
+        expect(marks(-3), isEmpty, reason: '다시 실행 뒤 낡은 힌트가 칠해지면 안 된다');
+        expect(marks(-5), isEmpty);
+        expect(p.snapshotSubmit()[h[0]][h[1]], greaterThanOrEqualTo(1),
+            reason: '사용자가 그은 선이 힌트 표시로 덮이면 안 된다');
+        await p.removeHintLine();
+        expect(p.snapshotSubmit()[h[0]][h[1]], greaterThanOrEqualTo(1),
+            reason: '힌트를 지운 뒤에도 사용자가 그은 선이 남아 있어야 한다');
+
+        // (3) 탐색 시작 → 사용자 입력. 입력한 선이 유지되고 낡은 표시가 없어야 한다.
+        await p.undo(); // 상태 {a}
+        final pendingInput = p.showHint(ctx);
+        await draw(h);
+        await pendingInput;
+        expect(marks(-3), isEmpty);
+        expect(marks(-5), isEmpty);
+        expect(p.snapshotSubmit()[h[0]][h[1]], greaterThanOrEqualTo(1));
+      });
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    }, timeout: timeout);
   });
 
   group('Triangle', () {
@@ -208,7 +281,7 @@ void main() {
       return p;
     }
 
-    testWidgets('다른 올바른 풀이를 변 하나 남긴 상태: 힌트는 그 풀이의 변을 가리킨다',
+    testWidgets('다른 올바른 풀이를 변 하나 남긴 상태: 힌트를 따라가면 그은 선을 지우지 않고 완성된다',
         (tester) async {
       final ctx = await pumpContext(tester);
       int altBoards = 0;
@@ -230,16 +303,39 @@ void main() {
               reason: 'seed=$seed: 보드 상태가 올라가야 한다');
           await p.updateEdge(altOnly[0], altOnly[1] ~/ 3, altOnly[1] % 3, 0);
 
+          final before = drawn(p.snapshotSubmit());
+
           await p.showHint(ctx);
           final after = p.snapshotSubmit();
-          final hints = slotsWith(after, -3);
+          var hints = slotsWith(after, -3);
           expect(hints, isNotEmpty, reason: 'seed=$seed: 힌트가 나와야 한다');
-          for (final h in hints) {
-            expect(alt[h[0]][h[1]], 1,
-                reason: 'seed=$seed: 힌트 (${h[0]},${h[1]}) 는 플레이어 풀이의 변이어야 한다');
-          }
           expect(slotsWith(after, -5), isEmpty,
               reason: 'seed=$seed: 올바른 선을 잘못됐다고 표시하면 안 된다');
+
+          // 힌트를 계속 따라가면, 그어 둔 선을 하나도 지우지 않고 완성돼야 한다.
+          // (남은 변을 잇는 방법이 하나가 아닐 수 있어 "지운 그 변" 이라고 못박지 않는다)
+          int steps = 0;
+          while (!p.shutdown && steps < 60) {
+            expect(hints, isNotEmpty, reason: 'seed=$seed step=$steps: 힌트가 나와야 한다');
+            final h = hints.first;
+            await p.updateEdge(h[0], h[1] ~/ 3, h[1] % 3, 1);
+            steps++;
+            if (p.shutdown) break;
+            await p.showHint(ctx);
+            final marked = p.snapshotSubmit();
+            expect(slotsWith(marked, -5), isEmpty,
+                reason: 'seed=$seed step=$steps: 올바른 선을 잘못됐다고 표시하면 안 된다');
+            hints = slotsWith(marked, -3);
+          }
+          expect(p.shutdown, isTrue, reason: 'seed=$seed: 힌트를 따라가면 완성돼야 한다');
+          final end = drawn(p.snapshotSubmit());
+          for (int r = 0; r < before.length; r++) {
+            for (int k = 0; k < before[r].length; k++) {
+              if (before[r][k] == 1) {
+                expect(end[r][k], 1, reason: 'seed=$seed: 그어 둔 선 ($r,$k) 이 유지돼야 한다');
+              }
+            }
+          }
         }
       });
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
@@ -314,6 +410,65 @@ void main() {
       });
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
     }, timeout: timeout);
+
+    testWidgets('힌트 탐색 도중 되돌리기·다시 실행: 낡은 결과로 그은 선을 덮거나 표시를 남기지 않는다',
+        (tester) async {
+      final ctx = await pumpContext(tester);
+      await tester.runAsync(() async {
+        final puzzle = TriangleGenerator(5, 5, seed: 1)
+            .generate(difficulty: Difficulty.normal);
+        final p = await newBoard(ctx, puzzle);
+        List<List<int>> marks(int v) => slotsWith(p.snapshotSubmit(), v);
+
+        /// 지금 상태의 힌트 변 하나 (표시는 지운다).
+        Future<List<int>> hint() async {
+          await p.showHint(ctx);
+          final hs = marks(-3);
+          expect(hs, isNotEmpty);
+          final h = hs.first;
+          await p.removeHintLine();
+          return h;
+        }
+
+        Future<void> draw(List<int> s) => p.updateEdge(s[0], s[1] ~/ 3, s[1] % 3, 1);
+
+        final a = await hint();
+        await draw(a);
+        final h = await hint(); // 상태 {a} 에서의 힌트
+        await draw(h); // 상태 {a, h}
+
+        // (1) 탐색 시작(기다리지 않음) → 되돌리기. base={a, h} 기준 결과는 버려져야 한다.
+        final pendingUndo = p.showHint(ctx);
+        await p.undo(); // 상태 {a}
+        await pendingUndo;
+        expect(marks(-3), isEmpty, reason: '되돌린 뒤 낡은 힌트가 칠해지면 안 된다');
+        expect(marks(-5), isEmpty, reason: '되돌린 뒤 낡은 잘못된 선 표시가 나오면 안 된다');
+        expect(p.snapshotSubmit()[a[0]][a[1]], greaterThanOrEqualTo(1));
+
+        // (2) 탐색 시작(기다리지 않음) → 다시 실행. base={a} 기준 결과는 h 를 -3 으로
+        //     표시하려 하지만, 그 사이 h 는 다시 그어진 사용자 선이다.
+        final pendingRedo = p.showHint(ctx);
+        await p.redo(); // 상태 {a, h}
+        await pendingRedo;
+        expect(marks(-3), isEmpty, reason: '다시 실행 뒤 낡은 힌트가 칠해지면 안 된다');
+        expect(marks(-5), isEmpty);
+        expect(p.snapshotSubmit()[h[0]][h[1]], greaterThanOrEqualTo(1),
+            reason: '사용자가 그은 선이 힌트 표시로 덮이면 안 된다');
+        await p.removeHintLine();
+        expect(p.snapshotSubmit()[h[0]][h[1]], greaterThanOrEqualTo(1),
+            reason: '힌트를 지운 뒤에도 사용자가 그은 선이 남아 있어야 한다');
+
+        // (3) 탐색 시작 → 사용자 입력. 입력한 선이 유지되고 낡은 표시가 없어야 한다.
+        await p.undo(); // 상태 {a}
+        final pendingInput = p.showHint(ctx);
+        await draw(h);
+        await pendingInput;
+        expect(marks(-3), isEmpty);
+        expect(marks(-5), isEmpty);
+        expect(p.snapshotSubmit()[h[0]][h[1]], greaterThanOrEqualTo(1));
+      });
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    }, timeout: timeout);
   });
 
   group('Trihex', () {
@@ -333,7 +488,7 @@ void main() {
     List<int> edgesWith(TrihexProvider p, int value) =>
         [for (final e in p.edgeState.entries) if (e.value == value) e.key];
 
-    testWidgets('다른 올바른 풀이를 변 하나 남긴 상태: 힌트는 그 풀이의 변을 가리킨다',
+    testWidgets('다른 올바른 풀이를 변 하나 남긴 상태: 힌트를 따라가면 그은 선을 지우지 않고 완성된다',
         (tester) async {
       final ctx = await pumpContext(tester);
       int altBoards = 0;
@@ -353,16 +508,29 @@ void main() {
           await p.applyBookmarkSubmit(altGrid);
           expect(drawnEdges(p), alt, reason: 'seed=$seed: 보드 상태가 올라가야 한다');
           await p.updateEdge(altOnly.first, 0);
+          final before = drawnEdges(p);
 
           await p.showHint(ctx);
-          final hints = edgesWith(p, -3);
+          var hints = edgesWith(p, -3);
           expect(hints, isNotEmpty, reason: 'seed=$seed: 힌트가 나와야 한다');
-          for (final h in hints) {
-            expect(alt.contains(h), isTrue,
-                reason: 'seed=$seed: 힌트는 플레이어 풀이의 변이어야 한다');
-          }
           expect(edgesWith(p, -5), isEmpty,
               reason: 'seed=$seed: 올바른 선을 잘못됐다고 표시하면 안 된다');
+
+          // 힌트를 계속 따라가면, 그어 둔 선을 하나도 지우지 않고 완성돼야 한다.
+          int steps = 0;
+          while (!p.shutdown && steps < 60) {
+            expect(hints, isNotEmpty, reason: 'seed=$seed step=$steps: 힌트가 나와야 한다');
+            await p.updateEdge(hints.first, 1);
+            steps++;
+            if (p.shutdown) break;
+            await p.showHint(ctx);
+            expect(edgesWith(p, -5), isEmpty,
+                reason: 'seed=$seed step=$steps: 올바른 선을 잘못됐다고 표시하면 안 된다');
+            hints = edgesWith(p, -3);
+          }
+          expect(p.shutdown, isTrue, reason: 'seed=$seed: 힌트를 따라가면 완성돼야 한다');
+          expect(drawnEdges(p).containsAll(before), isTrue,
+              reason: 'seed=$seed: 그어 둔 선이 유지돼야 한다');
         }
       });
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
@@ -428,6 +596,65 @@ void main() {
 
         await p.removeHintLine();
         expect(drawnEdges(p), before, reason: '힌트가 사라져도 그어 둔 선은 지워지지 않는다');
+      });
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    }, timeout: timeout);
+
+    testWidgets('힌트 탐색 도중 되돌리기·다시 실행: 낡은 결과로 그은 선을 덮거나 표시를 남기지 않는다',
+        (tester) async {
+      final ctx = await pumpContext(tester);
+      await tester.runAsync(() async {
+        final gen = TrihexGenerator(4, 4, seed: 1);
+        final answer = gen.generateSolution().toAnswerFormat(gen);
+        final p = await newBoard(ctx, answer, 'normal');
+        List<int> marks(int v) => edgesWith(p, v);
+
+        /// 지금 상태의 힌트 변 하나 (표시는 지운다).
+        Future<int> hint() async {
+          await p.showHint(ctx);
+          final hs = marks(-3);
+          expect(hs, isNotEmpty);
+          final h = hs.first;
+          await p.removeHintLine();
+          return h;
+        }
+
+        Future<void> draw(int s) => p.updateEdge(s, 1);
+
+        final a = await hint();
+        await draw(a);
+        final h = await hint(); // 상태 {a} 에서의 힌트
+        await draw(h); // 상태 {a, h}
+
+        // (1) 탐색 시작(기다리지 않음) → 되돌리기. base={a, h} 기준 결과는 버려져야 한다.
+        final pendingUndo = p.showHint(ctx);
+        await p.undo(); // 상태 {a}
+        await pendingUndo;
+        expect(marks(-3), isEmpty, reason: '되돌린 뒤 낡은 힌트가 칠해지면 안 된다');
+        expect(marks(-5), isEmpty, reason: '되돌린 뒤 낡은 잘못된 선 표시가 나오면 안 된다');
+        expect((p.edgeState[a] ?? 0), greaterThanOrEqualTo(1));
+
+        // (2) 탐색 시작(기다리지 않음) → 다시 실행. base={a} 기준 결과는 h 를 -3 으로
+        //     표시하려 하지만, 그 사이 h 는 다시 그어진 사용자 선이다.
+        final pendingRedo = p.showHint(ctx);
+        await p.redo(); // 상태 {a, h}
+        await pendingRedo;
+        expect(marks(-3), isEmpty, reason: '다시 실행 뒤 낡은 힌트가 칠해지면 안 된다');
+        expect(marks(-5), isEmpty);
+        expect((p.edgeState[h] ?? 0), greaterThanOrEqualTo(1),
+            reason: '사용자가 그은 선이 힌트 표시로 덮이면 안 된다');
+        await p.removeHintLine();
+        expect((p.edgeState[h] ?? 0), greaterThanOrEqualTo(1),
+            reason: '힌트를 지운 뒤에도 사용자가 그은 선이 남아 있어야 한다');
+
+        // (3) 탐색 시작 → 사용자 입력. 입력한 선이 유지되고 낡은 표시가 없어야 한다.
+        await p.undo(); // 상태 {a}
+        final pendingInput = p.showHint(ctx);
+        await draw(h);
+        await pendingInput;
+        expect(marks(-3), isEmpty);
+        expect(marks(-5), isEmpty);
+        expect((p.edgeState[h] ?? 0), greaterThanOrEqualTo(1));
       });
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
     }, timeout: timeout);

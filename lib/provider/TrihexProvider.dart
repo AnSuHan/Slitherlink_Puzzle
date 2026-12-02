@@ -12,6 +12,7 @@ import '../ThemeColor.dart';
 import '../User/UserInfo.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/MainUI.dart';
+import 'dense_solution_search.dart';
 
 /// Provider for the 3.6.3.6 trihexagonal puzzle.
 ///
@@ -287,6 +288,10 @@ class TrihexProvider with ChangeNotifier {
   }
 
   Future<void> init() async {
+    // 새 보드를 올린다 — 이전 보드에서 돌던 힌트 탐색 결과는 버린다.
+    _hintToken++;
+    _wrongHintRestore.clear();
+    _hintCanvasPos = null;
     _maskByDifficulty();
     // 갓 로드된 보드는 단서만 보여준다. _applyConstraints 의 look-ahead 추론까지
     // 돌리면 풀 수 없는 대량의 edge 가 즉시 -1 로 칠해지며 정답 라인이 첫
@@ -770,6 +775,14 @@ class TrihexProvider with ChangeNotifier {
   bool _hasInconsistentLoopTopology() => _loopTopologyInconsistent(_readDense());
 
   bool _loopTopologyInconsistent(List<int> vals) {
+    final c = _loopCounts(vals);
+    if (c[0] >= 2) return true;
+    if (c[0] == 1 && c[1] > 1) return true;
+    return false;
+  }
+
+  /// 그어진 변(>=1)의 연결 성분을 세어 [닫힌 고리 수, 전체 성분 수] 를 돌려준다.
+  List<int> _loopCounts(List<int> vals) {
     final int nV = _vertexCount;
     final List<int> parent = List<int>.generate(nV, (i) => i);
     final List<int> deg = List<int>.filled(nV, 0);
@@ -800,7 +813,7 @@ class TrihexProvider with ChangeNotifier {
       final rb = find(b);
       if (ra != rb) parent[ra] = rb;
     }
-    if (!any) return false;
+    if (!any) return const [0, 0];
 
     // 성분별 상태: 0 = 없음, 1 = 모든 정점 degree 2 (닫힌 고리), 2 = 열린 성분
     final List<int> state = List<int>.filled(nV, 0);
@@ -822,9 +835,7 @@ class TrihexProvider with ChangeNotifier {
       components++;
       if (st == 1) closed++;
     }
-    if (closed >= 2) return true;
-    if (closed == 1 && components > 1) return true;
-    return false;
+    return [closed, components];
   }
 
   /// 그어진 변이 정확히 하나의 닫힌 고리를 이루는지 (정답 비참조 완료 판정용).
@@ -922,6 +933,9 @@ class TrihexProvider with ChangeNotifier {
 
   Future<void> undo() async {
     if (_undoStack.isEmpty) return;
+    // 진행 중인 힌트 탐색을 버리고 힌트 표시를 지운다. 안 그러면 3초 탐색이
+    // 끝난 뒤 바뀌기 전 보드 기준의 결과가 되돌린 보드 위에 칠해진다.
+    _clearHintMarks();
     _redoStack.add(_snapshot());
     _restore(_undoStack.removeLast());
     _applyConstraints();
@@ -930,6 +944,9 @@ class TrihexProvider with ChangeNotifier {
 
   Future<void> redo() async {
     if (_redoStack.isEmpty) return;
+    // 진행 중인 힌트 탐색을 버리고 힌트 표시를 지운다. 안 그러면 3초 탐색이
+    // 끝난 뒤 바뀌기 전 보드 기준의 결과가 되돌린 보드 위에 칠해진다.
+    _clearHintMarks();
     _undoStack.add(_snapshot());
     _restore(_redoStack.removeLast());
     _applyConstraints();
@@ -946,6 +963,7 @@ class TrihexProvider with ChangeNotifier {
         await Future.delayed(const Duration(milliseconds: 30));
       }
     }
+    _clearHintMarks(); // 진행 중인 힌트 탐색 무효화 + 힌트 표시 제거
     _undoStack.clear();
     _redoStack.clear();
     edgeState.clear();
@@ -960,71 +978,76 @@ class TrihexProvider with ChangeNotifier {
   // 한다. 단서를 가린 퍼즐은 해가 여러 개일 수 있어, 정답 기준 힌트는 다른
   // 올바른 풀이로 가던 플레이어에게 지금 선들과 충돌하는 변을 알려 주었다.
 
-  static const int _hintSolved = 0;
-  static const int _hintUnsolvable = 1;
-  static const int _hintInconclusive = 2;
-  int _hintSearchStatus = _hintInconclusive;
-
   /// 잘못된 선(-5)으로 표시한 변의 원래 값. edge id → 원래 값.
   final Map<int, int> _wrongHintRestore = {};
 
-  /// 현재 보드 상태에서 출발해 (그어 둔 선과 X 표시를 그대로 둔 채) 풀이를 하나
-  /// 찾는다. 찾으면 그 풀이의 edgeState 사본을, 못 찾으면 null 을 돌려주고 결과는
-  /// [_hintSearchStatus] 에 남긴다. 보드는 호출 전 상태로 되돌린다.
-  ///
-  /// 탐색 도중 화면이 다시 그려지거나 입력이 끼어들면 안 되므로 UI 에 양보하지
-  /// 않고 짧은 시간 예산 안에서 동기로 돈다.
-  Map<int, int>? _searchSolutionFromCurrent(Duration budget) {
-    final sw = Stopwatch()..start();
-    final outer = _snapshot();
-    final List<List<dynamic>> stack = []; // [snapshot(Map), edgeId]
-    Map<int, int>? solution;
-    _hintSearchStatus = _hintUnsolvable;
-    int noProg = 0;
-    while (true) {
-      if (noProg > 3000 || sw.elapsed > budget) {
-        _hintSearchStatus = _hintInconclusive;
-        break;
+  /// 힌트 탐색 세대 번호. 힌트 표시를 지울 때(= 새 입력 / 새 힌트 요청)마다
+  /// 올라가서, 진행 중이던 탐색이 자기 결과를 버리게 한다.
+  int _hintToken = 0;
+
+  /// 변 번호 배열 [vals] 이 올바른 풀이인지: 닫힌 고리 정확히 하나 + 보이는 단서 충족.
+  bool _isSolvedOn(List<int> vals) {
+    final c = _loopCounts(vals);
+    if (c[0] != 1 || c[1] != 1) return false;
+    for (int r = 0; r < rows; r++) {
+      for (int col = 0; col < cols; col++) {
+        final int clue = puzzle.hexClue[r][col];
+        if (clue < 0) continue;
+        int active = 0;
+        for (final e in _hexEdgeIndex[r * cols + col]) {
+          if (vals[e] >= 1) active++;
+        }
+        if (active != clue) return false;
       }
-      _propagateDirect();
-      if (!_isStateConsistent() || _hasInconsistentLoopTopology()) {
-        if (stack.isEmpty) break;
-        final f = stack.removeLast();
-        _restore(f[0] as Map<int, int>);
-        edgeState[f[1] as int] = -1;
-        continue;
-      }
-      if (_isPuzzleSolvedLocal()) {
-        solution = _snapshot();
-        _hintSearchStatus = _hintSolved;
-        break;
-      }
-      final int? draw = _findForcedDrawByContradiction();
-      if (draw != null) {
-        edgeState[draw] = 1;
-        noProg = 0;
-        continue;
-      }
-      final int? dis = _findForcedDisableByContradiction();
-      if (dis != null) {
-        edgeState[dis] = -1;
-        noProg = 0;
-        continue;
-      }
-      final int? guess = _pickHighestImpactGuess();
-      if (guess == null) {
-        if (stack.isEmpty) break;
-        final f = stack.removeLast();
-        _restore(f[0] as Map<int, int>);
-        edgeState[f[1] as int] = -1;
-        continue;
-      }
-      stack.add([_snapshot(), guess]);
-      edgeState[guess] = 1;
-      noProg++;
     }
-    _restore(outer);
-    return solution;
+    for (int t = 0; t < _triIdOrder.length; t++) {
+      final int clue = puzzle.triClue[_triIdOrder[t]] ?? -1;
+      if (clue < 0) continue;
+      int active = 0;
+      for (final e in _triEdgeIndex[t]) {
+        if (vals[e] >= 1) active++;
+      }
+      if (active != clue) return false;
+    }
+    return true;
+  }
+
+  /// 분기할 미정 변. 그어진 선의 끝(차수 1 인 꼭짓점)에 붙은 변을 우선해 고리를
+  /// 이어 가는 방향으로 탐색한다. 미정 변이 없으면 -1.
+  int _pickBranchOn(List<int> vals) {
+    int first = -1;
+    for (final edges in _vertexEdgeIndex) {
+      int active = 0;
+      int candidate = -1;
+      for (final e in edges) {
+        final v = vals[e];
+        if (v >= 1) {
+          active++;
+        } else if (v == 0 && candidate < 0) {
+          candidate = e;
+        }
+      }
+      if (candidate < 0) continue;
+      if (active == 1) return candidate;
+      if (first < 0) first = candidate;
+    }
+    return first;
+  }
+
+  /// 현재 보드 상태에서 출발해 (그어 둔 선과 X 표시를 그대로 둔 채) 이어지는 풀이를
+  /// 하나 찾는다. 보드의 사본 위에서 잘게 나눠 돌기 때문에 화면이 멈추지 않는다.
+  Future<DenseSearchResult> _searchSolutionFromCurrent(
+      List<int> start, int token) {
+    return searchDenseSolution(
+      start: start,
+      propagate: _propagateHypothesisOn,
+      isSolved: _isSolvedOn,
+      pickBranch: _pickBranchOn,
+      assign: (vals, slot, value) => vals[slot] = value,
+      probeSlots: List<int>.generate(start.length, (i) => i),
+      budget: const Duration(seconds: 3),
+      isCancelled: () => token != _hintToken,
+    );
   }
 
   void _markHintEdge(int e) {
@@ -1045,14 +1068,24 @@ class TrihexProvider with ChangeNotifier {
   Future<void> showHint(BuildContext context) async {
     _clearHintMarks();
     if (_allEdges.isEmpty) return;
+    final int token = _hintToken;
+    final List<int> ids = _edgeIdByIndex;
+    final List<int> base = _readDense();
 
     // 1) 지금 선들에서 이어지는 풀이가 있으면, 그 풀이에서 아직 안 그은 변을 알려 준다.
-    final solution =
-        _searchSolutionFromCurrent(const Duration(milliseconds: 600));
+    final result = await _searchSolutionFromCurrent(base, token);
+    if (result.cancelled || token != _hintToken) return; // 그 사이 보드가 바뀜
+    // 토큰을 올리지 않는 경로로 보드가 바뀌었을 수도 있으니, 결과를 쓰기 직전에
+    // 지금 보드가 탐색 시작 시점(base)과 같은지 한 번 더 확인한다. 다르면 낡은
+    // 결과로 사용자가 그은 선을 덮어쓰거나 맞는 선을 잘못된 선으로 표시하게 된다.
+    if (!identical(ids, _edgeIdByIndex) || !denseValsEqual(_readDense(), base)) {
+      return;
+    }
+    final solution = result.solution;
     if (solution != null) {
-      for (final e in _allEdges) {
-        if ((solution[e] ?? 0) >= 1 && edgeValue(e) < 1) {
-          _markHintEdge(e);
+      for (int i = 0; i < ids.length; i++) {
+        if (solution[i] >= 1 && base[i] < 1) {
+          _markHintEdge(ids[i]);
           return;
         }
       }
@@ -1060,7 +1093,7 @@ class TrihexProvider with ChangeNotifier {
     }
 
     // 2) 지금 선들로는 풀 수 없다 → 저장된 정답에 없는 그어 둔 변을 잘못된 선으로 표시.
-    if (_hintSearchStatus == _hintUnsolvable) {
+    if (!result.inconclusive) {
       for (final e in _allEdges) {
         if (edgeValue(e) >= 1 && !puzzle.activeEdges.contains(e)) {
           _markWrongEdge(e);
@@ -1095,6 +1128,7 @@ class TrihexProvider with ChangeNotifier {
   }
 
   void _clearHintMarks() {
+    _hintToken++;
     _wrongHintRestore.forEach((e, v) {
       if (edgeState[e] == -5) edgeState[e] = v;
     });
@@ -1177,6 +1211,9 @@ class TrihexProvider with ChangeNotifier {
   /// [stepDelay] 한 수와 다음 수 사이의 대기. 기본 0 (지연 없음).
   Future<void> solveHumanLike({Duration stepDelay = Duration.zero}) async {
     if (_solverRunning) return;
+    // 힌트 표시(-3/-5)가 남아 있으면 첫 추론이 -3 을 "그을 수 없는 변" 으로
+    // 취급하고, 아래 스냅샷에 담겨 실패 복원 때 힌트 표시가 되살아난다.
+    _clearHintMarks();
     _solverRunning = true;
     _solverShouldStop = false;
     _solverStatus = "solver_running";

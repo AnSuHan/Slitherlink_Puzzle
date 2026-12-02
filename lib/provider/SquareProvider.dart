@@ -54,7 +54,20 @@ class SquareProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// 힌트 계산이 끝난 뒤 결과를 적용해도 되는지 판단하는 세대 번호.
+  /// removeHintLine(힌트 시작·undo·redo 에서 호출)/restart/dispose 때 올라간다.
+  int _hintGeneration = 0;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _hintGeneration++;
+    super.dispose();
+  }
+
   Future<void> restart() async {
+    _hintGeneration++;
     for(int i = 0 ; i < submit.length ; i++) {
       for(int j = 0 ; j < submit[i].length ; j++) {
         submit[i][j] = 0;
@@ -82,6 +95,11 @@ class SquareProvider with ChangeNotifier {
   ///    비교해 잘못된 선 / 빠진 선을 표시
   Future<void> showHint(BuildContext context) async {
     await removeHintLine();
+    if (_disposed) return;
+    final int gen = _hintGeneration;
+    bool stale() => _disposed || gen != _hintGeneration;
+    // 탐색이 시간 안에 끝나지 않아 결론이 없는 경우 (풀이가 없다는 뜻이 아니다)
+    bool inconclusive = false;
 
     if (puzzle.isNotEmpty) {
       while (_isUpdating != 0) {
@@ -93,9 +111,32 @@ class SquareProvider with ChangeNotifier {
       final List<List<int>> nums = List.generate(
           rows, (i) => List.generate(cols, (j) => puzzle[i][j].num));
       final List<List<int>> w = buildWorkingFromEdges(submit);
-      final result = solveSquareFromState(nums, rows, cols, w,
-          timeBudget: const Duration(milliseconds: 600));
-      final solution = result.solution;
+      // 탐색은 백그라운드 isolate 에서 돈다 (큰 보드에서도 화면이 멈추지 않는다).
+      final Map<String, dynamic> result = await compute(
+          solveSquareFromStateIsolate, <String, dynamic>{
+        'nums': nums,
+        'rows': rows,
+        'cols': cols,
+        'start': w,
+        // 웹에서는 compute 가 메인 스레드에서 동기 실행되므로 예산을 줄인다.
+        'timeBudgetMs': kIsWeb ? 600 : 3000,
+      });
+      if (stale()) return;
+      // 탐색하는 사이 사용자가 선을 바꿨으면 이 결과는 버린다.
+      final List<List<int>> now =
+          buildWorkingFromEdges(await readSquare.readSubmit(puzzle));
+      if (stale()) return;
+      for (int i = 0; i < w.length; i++) {
+        for (int j = 0; j < w[i].length; j++) {
+          if (now[i][j] != w[i][j]) return;
+        }
+      }
+      inconclusive = result['inconclusive'] == true;
+      final List<List<int>>? solution = result['solution'] == null
+          ? null
+          : (result['solution'] as List)
+              .map((r) => List<int>.from(r as List))
+              .toList();
       if (solution != null) {
         for (int i = 0; i < solution.length; i++) {
           for (int j = 0; j < solution[i].length; j++) {
@@ -114,18 +155,18 @@ class SquareProvider with ChangeNotifier {
       }
     }
 
+    if (stale()) return;
+    // 시간 초과(결론 없음)이면 저장된 정답과 다르다는 이유로 그어 둔 선을 잘못됐다고
+    // 표시하지 않는다 (다른 올바른 풀이일 수 있다). 빠진 선만 알려 준다.
     // ignore: use_build_context_synchronously
-    List<List<dynamic>> items = await checkCompletePuzzleCompletely(context);
+    List<List<dynamic>> items = await checkCompletePuzzleCompletely(context,
+        reportWrong: !inconclusive);
+    if (stale()) return;
     //print("hint items : $items");
     List<dynamic> item;
 
     if(items.isNotEmpty) {
-      if(items.length > 1) {
-        item = items[Random().nextInt(items.length - 1)];
-      }
-      else {
-        item = items.first;
-      }
+      item = pickHintItem(items)!;
       final int hintRow = int.parse(item[0].toString());
       final int hintCol = int.parse(item[1].toString());
       final String hintDir = item[2].toString();
@@ -138,6 +179,13 @@ class SquareProvider with ChangeNotifier {
       );
       _hintCanvasPos = _squareLineMidpoint(hintRow, hintCol, hintDir);
     }
+  }
+
+  /// 힌트 후보 중 하나를 고른다 (마지막 항목도 뽑힌다). 비어 있으면 null.
+  @visibleForTesting
+  static List<dynamic>? pickHintItem(List<List<dynamic>> items, [Random? random]) {
+    if (items.isEmpty) return null;
+    return items[(random ?? Random()).nextInt(items.length)];
   }
 
   /// Canvas position (inside InteractiveViewer's child, including the
@@ -175,6 +223,7 @@ class SquareProvider with ChangeNotifier {
       print("call removeHintLine : $_isUpdating");
     }
     _hintCanvasPos = null;
+    _hintGeneration++;
     //howToPlay에서는 힌트 라인을 지우지 않음
     if(gameStateSquare == null) {
       return;
@@ -352,7 +401,8 @@ class SquareProvider with ChangeNotifier {
   bool _completionHandled = false;
 
   ///for getting hint item : [row, col, dir, `isWrongSubmit : bool`]
-  Future<List<List<dynamic>>> checkCompletePuzzleCompletely(BuildContext context) async {
+  Future<List<List<dynamic>>> checkCompletePuzzleCompletely(BuildContext context,
+      {bool reportWrong = true}) async {
     List<List<dynamic>> rtValue = [];
 
     while(_isUpdating != 0) {
@@ -370,7 +420,7 @@ class SquareProvider with ChangeNotifier {
       for(int j = 0 ; j < answer[i].length ; j++) {
         //정답이라고 입력했는데 오답인 경우 || 오답이라고 입력했는데 정답인 경우
         //submit : 1~15, answer : 0,1
-        if((submit[i][j] >= 1 && answer[i][j] == 0) || (submit[i][j] == -4 && answer[i][j] == 1)) {
+        if(reportWrong && ((submit[i][j] >= 1 && answer[i][j] == 0) || (submit[i][j] == -4 && answer[i][j] == 1))) {
           if (i <= 2) {
             if ((i % 2 == 0 && j == 0) || (i % 2 != 0 && j <= 1)) {
               row = 0;
