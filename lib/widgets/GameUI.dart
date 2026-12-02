@@ -1,5 +1,6 @@
 // ignore_for_file: file_names
 import 'package:flutter/material.dart';
+import '../ads/hint_ad_service.dart';
 import 'package:provider/provider.dart';
 
 import '../Platform/ExtractData.dart'
@@ -83,6 +84,8 @@ class GameUI {
       onNewGame: _startNewGame,
       onHint: () async {
         final provider = Provider.of<SquareProvider>(context, listen: false);
+        if (!await HintAdService.instance.showRewardedForHint()) return;
+        if (!context.mounted) return;
         await provider.showHint(context);
         final p = provider.getHintCanvasPos();
         if (p != null) {

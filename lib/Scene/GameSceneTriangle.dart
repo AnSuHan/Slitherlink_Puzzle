@@ -1,4 +1,5 @@
 // ignore_for_file: file_names
+import '../ads/hint_ad_service.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -517,6 +518,8 @@ class GameStateTriangle extends State<GameSceneTriangle> with WidgetsBindingObse
                   await _onNewGame();
                 },
                 onHint: () async {
+                  if (!await HintAdService.instance.showRewardedForHint()) return;
+                  if (!context.mounted) return;
                   await provider.showHint(context);
                   final p = provider.getHintCanvasPos();
                   if (p != null) _panToCanvasPoint(p);

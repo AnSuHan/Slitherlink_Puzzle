@@ -48,6 +48,7 @@ dependencies:
   pool: ^1.5.1
   path_provider: ^2.0.11
   web: ^1.1.0
+  google_mobile_ads: ^9.2.0
 
 dev_dependencies:
   flutter_test:

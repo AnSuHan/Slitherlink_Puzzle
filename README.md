@@ -39,7 +39,7 @@ Flutter로 개발된 슬리더링크(Slitherlink) 퍼즐 게임입니다. 멀티
 | 퍼즐 풀기 | 15가지 선 색상으로 구별되는 라인 배치 |
 | 저장/불러오기 | Red, Green, Blue 3가지 북마크 지원 |
 | 실행 취소/다시 실행 | 무제한 undo/redo |
-| 힌트 | 잘못된 라인 또는 빠진 라인 표시 |
+| 힌트 | 잘못된 라인 또는 빠진 라인 표시 (모바일은 보상형 광고 시청 후 표시) |
 | 테마 | 7가지 UI 테마 (기본, 따뜻함, 차가움, 대지, 파스텔, 선명함) |
 | 다국어 | 한국어, 영어 지원 |
 | Firebase | 이메일 인증, 클라우드 진행 상황 저장 |
@@ -116,4 +116,5 @@ Slither_Project/
 - [ARCHITECTURE.md](./ARCHITECTURE.md) - 전체 아키텍처 및 컴포넌트 설계
 - [docs/GAME_LOGIC.md](./docs/GAME_LOGIC.md) - 게임 로직 상세 설명
 - [docs/DATA_MODELS.md](./docs/DATA_MODELS.md) - 데이터 모델 및 저장 구조
+- [docs/ADS.md](./docs/ADS.md) - AdMob 보상형 광고(힌트) 설정 및 실제 ID 전환
 - [Slither_Project/README.md](./Slither_Project/README.md) - 개발자 메모 (SharedPreferences 키 관리 등)
