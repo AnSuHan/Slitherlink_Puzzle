@@ -1,0 +1,28 @@
+{
+  "apps": {
+    "slitherlink": {
+      "platform": "android",
+      "admob": {
+        "publisherId": "pub-7187962267823593",
+        "platforms": {
+          "android": {
+            "displayName": "Slitherlink Puzzle",
+            "appId": "ca-app-pub-7187962267823593~4078700906",
+            "units": {
+              "hint_rewarded": {
+                "format": "REWARDED",
+                "reward": { "amount": 1, "type": "Hint" },
+                "id": "ca-app-pub-7187962267823593/5432145178"
+              }
+            }
+          }
+        },
+        "targets": [
+          { "file": "lib/ads/ad_config.dart", "pattern": "androidAppId = '([^']*)'", "value": "platforms.android.appId" },
+          { "file": "lib/ads/ad_config.dart", "pattern": "rewardedHintAdUnitIdAndroid =\\s*'([^']*)'", "value": "platforms.android.units.hint_rewarded.id" },
+          { "file": "android/app/src/main/AndroidManifest.xml", "pattern": "gms\\.ads\\.APPLICATION_ID\"\\s+android:value=\"([^\"]*)\"", "value": "platforms.android.appId" }
+        ]
+      }
+    }
+  }
+}

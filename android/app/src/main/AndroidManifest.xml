@@ -7,7 +7,7 @@
         <!-- AdMob 앱 ID (현재 Google 테스트 ID, 실제 ID 로 교체: docs/ADS.md) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713"/>
+            android:value="ca-app-pub-7187962267823593~4078700906"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"
