@@ -100,13 +100,19 @@ class UserDocSyncPlan {
 /// - 문서 없음 → 로컬 이력을 담아 새로 생성
 /// - 문서 있음 + 로컬 이력 있음 → 원격 횟수에 로컬 이력을 더함
 /// - 문서 있음 + 로컬 이력 없음 → 원격 값 그대로
+/// - 문서 있음 + 캐시에서 읽음([fromCache]) → 로컬 이력을 더하지 않는다.
+///   가입 직후 문서 생성이 시간 초과돼도 쓰기는 큐에 남아 뒤늦게 적용되며, 이때
+///   캐시의 "문서 있음" 에는 이미 그 이력이 들어 있다. 또 더하면 두 번 센다.
 UserDocSyncPlan planUserDocSync({
   required bool exists,
   required Map<String, int> remoteCompleted,
   required Map<String, int>? pendingLocal,
+  bool fromCache = false,
 }) {
+  final Map<String, int>? effectiveLocal =
+      (exists && fromCache) ? null : pendingLocal;
   final Map<String, int> pending = <String, int>{
-    for (final e in (pendingLocal ?? const <String, int>{}).entries)
+    for (final e in (effectiveLocal ?? const <String, int>{}).entries)
       if (e.value > 0) e.key: e.value,
   };
 

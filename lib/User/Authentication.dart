@@ -1,4 +1,6 @@
 // ignore_for_file: file_names
+import 'dart:async' show TimeoutException;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:flutter/material.dart';
@@ -92,6 +94,14 @@ class Authentication {
       } catch (e) {
         // ignore: avoid_print
         print('signUpEmail makeDB failed (will retry on init): $e');
+        if (e is TimeoutException) {
+          // 시간 초과여도 쓰기는 Firestore 큐에 남아 뒤늦게 적용되며, 그 문서에는
+          // 로컬 이력이 이미 담겨 있다. 로컬 이력을 남기면 다음 init 이 또 더해
+          // 두 번 센다. 그래서 이 경우에는 이관된 것으로 보고 비운다.
+          try {
+            await UserInfo.clearLocalCompleted();
+          } catch (_) {}
+        }
       }
       await UserInfo.init();
       return 0;
@@ -202,6 +212,11 @@ class Authentication {
       UserInfo.completed = {};
       UserInfo.continuePuzzle.clear();
       UserInfo.continuePuzzleDate.clear();
+      // 탈퇴한 계정의 진행 중 퍼즐은 저장본에서도 지우고 메인 화면에 알린다.
+      try {
+        await UserInfo.saveContinuePuzzle();
+      } catch (_) {}
+      UserInfo.continueChanged.value++;
       try {
         await FirebaseAuth.instance.signOut();
       } catch (_) {}

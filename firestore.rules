@@ -2,11 +2,37 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(email) {
+      return request.auth != null && request.auth.token.email == email;
+    }
+
+    // 앱이 쓰는 문서 모양 (AccountFlow.buildUserDoc / UserInfo.incrementCompleted):
+    //   account   : { email }
+    //   progress  : { square_small, triangle_small }  (숫자, 0 이상)
+    //   completed : { <퍼즐종류>: 숫자 }  (FieldValue.increment 결과 포함)
+    // 규칙 언어에는 맵 값 전체를 도는 반복이 없어 completed 의 개별 값은 검사하지 못한다.
+    // 대신 알려진 키가 있으면 숫자인지 확인하고, 항목 수를 제한한다.
+    function validUserDoc(d) {
+      return d.keys().hasOnly(['account', 'progress', 'completed'])
+          && (!('account' in d) || (d.account is map && d.account.size() <= 5))
+          && (!('progress' in d) || (d.progress is map && d.progress.size() <= 20
+              && (!('square_small' in d.progress)
+                  || (d.progress.square_small is number && d.progress.square_small >= 0))
+              && (!('triangle_small' in d.progress)
+                  || (d.progress.triangle_small is number && d.progress.triangle_small >= 0))))
+          && (!('completed' in d) || (d.completed is map && d.completed.size() <= 100
+              && (!('square_small' in d.completed)
+                  || (d.completed.square_small is number && d.completed.square_small >= 0))
+              && (!('triangle_small' in d.completed)
+                  || (d.completed.triangle_small is number && d.completed.triangle_small >= 0))));
+    }
+
     // 앱은 users/{이메일} 문서 하나만 사용한다 (Authentication.makeDB / UserInfo).
     // 로그인한 본인의 이메일과 문서 ID 가 일치할 때만 읽기/쓰기 허용.
     match /users/{email} {
-      allow read, write: if request.auth != null
-                         && request.auth.token.email == email;
+      allow read, delete: if isOwner(email);
+      // 생성/수정 후의 문서(merge 결과 포함)가 앱이 쓰는 모양일 때만 허용한다.
+      allow create, update: if isOwner(email) && validUserDoc(request.resource.data);
     }
 
     // 그 외 경로는 전부 차단

@@ -200,6 +200,40 @@ void main() {
     });
   });
 
+  group('planUserDocSync fromCache (가입 시간 초과 후 이중 집계 방지)', () {
+    test('캐시의 "문서 있음": 로컬 이력을 다시 더하지 않는다', () {
+      final plan = planUserDocSync(
+        exists: true,
+        remoteCompleted: {'square_small': 2},
+        pendingLocal: {'square_small': 2},
+        fromCache: true,
+      );
+      expect(plan.needsWrite, isFalse);
+      expect(plan.completed, {'square_small': 2});
+    });
+
+    test('서버에서 읽은 "문서 있음": 기존처럼 한 번 더한다', () {
+      final plan = planUserDocSync(
+        exists: true,
+        remoteCompleted: {'square_small': 2},
+        pendingLocal: {'square_small': 1},
+      );
+      expect(plan.increments, {'square_small': 1});
+      expect(plan.completed, {'square_small': 3});
+    });
+
+    test('캐시의 "문서 없음": 로컬 이력으로 생성 계획을 세운다', () {
+      final plan = planUserDocSync(
+        exists: false,
+        remoteCompleted: {},
+        pendingLocal: {'square_small': 1},
+        fromCache: true,
+      );
+      expect(plan.createDoc, isTrue);
+      expect(plan.completed, {'square_small': 1});
+    });
+  });
+
   test('buildUserDoc: 새 문서의 형태', () {
     final doc = buildUserDoc('user@example.com', {'square_small': 2});
     expect(doc['account'], {'email': 'user@example.com'});

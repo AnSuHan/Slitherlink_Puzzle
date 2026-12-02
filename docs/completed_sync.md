@@ -15,7 +15,7 @@
 - 생성 퍼즐: 토큰[1] == "generate" 인 경우 `${shape}_${rowsXcols}` (예: `square_10x10`)
 
 ## 이벤트 흐름
-- **회원가입 (signUpEmail)**: 가입 직전 `UserInfo.completed` 스냅샷을 캡처 → `makeDB(initialCompleted: ...)` 로 새 문서 생성 → `clearLocalCompleted()` → `init()` 으로 재로드.
+- **회원가입 (signUpEmail)**: 가입 직전 `UserInfo.completed` 스냅샷을 캡처 → `makeDB(initialCompleted: ...)` 로 새 문서 생성 → `clearLocalCompleted()` → `init()` 으로 재로드. 문서 생성이 시간 초과되면 쓰기는 Firestore 대기열에 남으므로 로컬 이력을 지운다(중복 반영 방지). 실패와 캐시 처리 규칙은 `docs/withdraw_flow.md` 의 "가입 중 문서 생성 실패 복구".
 - **로그인 (signInEmail)**: 비로그인 이력은 폐기 (`clearLocalCompleted()` + 메모리 비움) → `init()` 가 Firestore 의 값으로 덮어씀.
 - **로그아웃 (signOutEmail)**: 메모리 + 로컬 모두 비움 (UI 에서 보이지 않게).
 - **탈퇴 (withdrawEmail)**: `deleteDB()` (Firestore 문서 삭제) → `user.delete()` → 로컬 정리.

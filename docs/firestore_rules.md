@@ -26,8 +26,8 @@ Firestore 접근 규칙은 두 군데에 따로 존재한다.
 
 ```
 match /users/{email} {
-  allow read, write: if request.auth != null
-                     && request.auth.token.email == email;
+  allow read, delete: if isOwner(email);
+  allow create, update: if isOwner(email) && validUserDoc(request.resource.data);
 }
 match /{document=**} {
   allow read, write: if false;
@@ -35,9 +35,17 @@ match /{document=**} {
 ```
 
 - 앱이 쓰는 경로는 `users/{이메일}` 문서 하나뿐이다 (`Authentication.makeDB` / `deleteDB`, `UserInfo.init` / `saveCompleted` / `incrementCompleted`). 서버의 최상위 컬렉션도 `users` 하나다.
-- 문서 ID 가 이메일이므로 "로그인한 본인의 토큰 이메일 = 문서 ID" 일 때만 허용한다.
-- 새 컬렉션을 쓰는 기능을 추가하면 **규칙도 함께 추가**해야 한다. 그렇지 않으면 마지막 전체 차단에 걸린다.
+- 문서 ID 가 이메일이므로 "로그인한 본인의 토큰 이메일 = 문서 ID" 일 때만 허용한다 (`isOwner`). `email_verified` 는 요구하지 않는다.
+- 생성/수정은 **쓰기 후 문서(merge·`FieldValue.increment` 결과 포함)** 가 `validUserDoc` 를 통과해야 한다.
+  - 최상위 키는 `account`, `progress`, `completed` 만 허용 (그 외 키가 있으면 거부).
+  - 각 값은 맵이어야 하고 항목 수 제한이 있다 (`account` 5, `progress` 20, `completed` 100).
+  - `progress.square_small` / `triangle_small`, `completed.square_small` / `triangle_small` 은 있으면 0 이상의 숫자.
+  - **한계:** 규칙 언어에는 맵 전체를 도는 반복이 없어, `completed` 의 임의 키(`square_10x10` 등)의 값이 음수가 아닌지는 검사하지 못한다.
+- 읽기·삭제(회원 탈퇴)는 본인 문서에 대해 그대로 허용한다.
+- **주의:** 서버에 이미 위 세 키 이외의 필드가 들어 있는 문서가 있으면, 그 문서에 대한 이후 쓰기가 거부된다. 배포 전 콘솔에서 기존 문서의 필드를 확인한다.
+- 새 컬렉션이나 새 필드를 쓰는 기능을 추가하면 **규칙도 함께 수정**해야 한다. 그렇지 않으면 거부된다.
 - Storage·Realtime Database 는 사용하지 않아 규칙이 없다.
+- 이 변경은 저장소 파일만 수정한 상태이며 서버에는 아직 배포하지 않았다.
 
 ## 이력
 

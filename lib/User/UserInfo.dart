@@ -86,6 +86,7 @@ class UserInfo {
           exists: snapshot.exists,
           remoteCompleted: remoteCompleted,
           pendingLocal: await _readLocalCompleted(),
+          fromCache: snapshot.metadata.isFromCache,
         );
         completed = plan.completed;
         // 캐시에서 온 "문서 없음" 은 믿지 않는다 (서버 문서를 덮어쓸 수 있음)
@@ -305,7 +306,11 @@ class UserInfo {
 
     if (settingJson != null) {
       Map<String, dynamic> loadedSettings = jsonDecode(settingJson);
-      setting = loadedSettings.map((key, value) => MapEntry(key, value.toString()));
+      // 기본값 위에 덮어쓴다: 예전 저장본에 없는 키가 있어도 getter 가 깨지지 않는다.
+      setting = <String, String>{
+        ...setting,
+        ...loadedSettings.map((key, value) => MapEntry(key, value.toString())),
+      };
     }
     // ignore: avoid_print
     print("setting : $setting");
