@@ -2,8 +2,12 @@
 from PIL import Image, ImageDraw
 import os
 
-def generate_icon(size):
-    """Generate a Slitherlink-themed app icon at the given size."""
+def generate_icon(size, foreground=False):
+    """Generate a Slitherlink-themed app icon at the given size.
+
+    foreground=True: Android 적응형 아이콘의 전경 레이어(배경 없이 격자·고리만). 격자가 가운데 56% 안에
+    있어 적응형 아이콘의 안전 영역(108dp 중 66dp, 61%)을 벗어나지 않는다. 배경은 @color/ic_launcher_background.
+    """
     img = Image.new('RGBA', (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
@@ -14,20 +18,20 @@ def generate_icon(size):
     radius = int(size * 0.22)
 
     # Draw rounded rect background
-    draw.rounded_rectangle(
-        [margin, margin, size - margin, size - margin],
-        radius=radius,
-        fill=bg_color,
-    )
-
-    # Inner glow/accent border
     accent_color = (108, 99, 255)  # #6C63FF
-    draw.rounded_rectangle(
-        [margin, margin, size - margin, size - margin],
-        radius=radius,
-        outline=accent_color,
-        width=max(2, int(size * 0.02)),
-    )
+    if not foreground:
+        draw.rounded_rectangle(
+            [margin, margin, size - margin, size - margin],
+            radius=radius,
+            fill=bg_color,
+        )
+        # Inner glow/accent border
+        draw.rounded_rectangle(
+            [margin, margin, size - margin, size - margin],
+            radius=radius,
+            outline=accent_color,
+            width=max(2, int(size * 0.02)),
+        )
 
     # Draw a 3x3 grid of dots (puzzle nodes)
     grid_margin = int(size * 0.22)
@@ -141,6 +145,25 @@ for folder, size in sizes.items():
     out_path = os.path.join(base_path, folder, 'ic_launcher.png')
     icon.save(out_path)
     print(f"Generated {out_path} ({size}x{size})")
+
+# Android 8+ 적응형 아이콘: 전경 PNG(108dp) + 배경 색 + mipmap-anydpi-v26 XML
+fg_sizes = {'mipmap-mdpi': 108, 'mipmap-hdpi': 162, 'mipmap-xhdpi': 216, 'mipmap-xxhdpi': 324, 'mipmap-xxxhdpi': 432}
+for folder, size in fg_sizes.items():
+    out_path = os.path.join(base_path, folder, 'ic_launcher_foreground.png')
+    generate_icon(size, foreground=True).save(out_path)
+    print(f"Generated {out_path} ({size}x{size})")
+os.makedirs(os.path.join(base_path, 'mipmap-anydpi-v26'), exist_ok=True)
+with open(os.path.join(base_path, 'mipmap-anydpi-v26', 'ic_launcher.xml'), 'w', encoding='utf-8') as f:
+    f.write('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <background android:drawable="@color/ic_launcher_background"/>\n'
+            '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+            '    <monochrome android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+            '</adaptive-icon>\n')
+with open(os.path.join(base_path, 'values', 'ic_launcher_background.xml'), 'w', encoding='utf-8') as f:
+    f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <color name="ic_launcher_background">#1A1A2E</color>\n</resources>\n')
+print("Generated adaptive icon XML")
 
 # Also generate a high-res version for assets
 icon_512 = generate_icon(512)

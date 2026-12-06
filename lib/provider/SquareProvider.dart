@@ -14,6 +14,7 @@ import '../User/UserInfo.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/MainUI.dart';
 import '../widgets/SquareBox.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 class SquareProvider with ChangeNotifier {
   late ReadSquare readSquare;
@@ -82,8 +83,7 @@ class SquareProvider with ChangeNotifier {
   }
 
   Future<void> readSubmit() async {
-    // ignore: avoid_print
-    print("readSubmit : ${await readSquare.readSubmit(puzzle)}");
+    devLog("readSubmit : ${await readSquare.readSubmit(puzzle)}");
   }
 
   /// 힌트는 저장된 정답이 아니라 "지금 그려 둔 선에서 이어지는 풀이" 를 기준으로
@@ -162,7 +162,7 @@ class SquareProvider with ChangeNotifier {
     List<List<dynamic>> items = await checkCompletePuzzleCompletely(context,
         reportWrong: !inconclusive);
     if (stale()) return;
-    //print("hint items : $items");
+    //devLog("hint items : $items");
     List<dynamic> item;
 
     if(items.isNotEmpty) {
@@ -219,8 +219,7 @@ class SquareProvider with ChangeNotifier {
 
   Future<void> removeHintLine() async {
     if(UserInfo.debugMode["print_isUpdating"]!) {
-      // ignore: avoid_print
-      print("call removeHintLine : $_isUpdating");
+      devLog("call removeHintLine : $_isUpdating");
     }
     _hintCanvasPos = null;
     _hintGeneration++;
@@ -230,7 +229,7 @@ class SquareProvider with ChangeNotifier {
     }
     while(_isUpdating != 0) {
       await Future.delayed(const Duration(milliseconds: 50));
-      //print("wait in check : $_isUpdating");
+      //devLog("wait in check : $_isUpdating");
     }
     submit = await readSquare.readSubmit(puzzle);
 
@@ -282,8 +281,7 @@ class SquareProvider with ChangeNotifier {
   ///(updateSquareBox에서 호출하지 않음)
   Future<void> refreshSubmit() async {
     if(UserInfo.debugMode["print_isUpdating"]!) {
-      // ignore: avoid_print
-      print("call refreshSubmit : $_isUpdating");
+      devLog("call refreshSubmit : $_isUpdating");
     }
     //0이거나 2일 때만 통과
     while(_isUpdating != 0 && _isUpdating != 2) {
@@ -407,7 +405,7 @@ class SquareProvider with ChangeNotifier {
 
     while(_isUpdating != 0) {
       await Future.delayed(const Duration(milliseconds: 50));
-      //print("wait in check : $_isUpdating");
+      //devLog("wait in check : $_isUpdating");
     }
     submit = await readSquare.readSubmit(puzzle);
 
@@ -899,16 +897,14 @@ class SquareProvider with ChangeNotifier {
 
   Future<void> setDo() async {
     if(UserInfo.debugMode["print_isUpdating"]! || UserInfo.debugMode["print_methodName"]!) {
-      // ignore: avoid_print
-      print("call setDo : $_isUpdating");
+      devLog("call setDo : $_isUpdating");
     }
     while(_isUpdating != 1) {
       await Future.delayed(const Duration(milliseconds: 10));
     }
     _isUpdating = 2;
     if(UserInfo.debugMode["print_isUpdating"]!) {
-      // ignore: avoid_print
-      print("update setDo : $_isUpdating");
+      devLog("update setDo : $_isUpdating");
     }
 
     submit = await readSquare.readSubmit(puzzle);
@@ -928,8 +924,7 @@ class SquareProvider with ChangeNotifier {
     }
     _isUpdating = 3;
     if(UserInfo.debugMode["print_isUpdating"]!) {
-      // ignore: avoid_print
-      print("update setDo : $_isUpdating");
+      devLog("update setDo : $_isUpdating");
     }
   }
 
@@ -997,8 +992,7 @@ class SquareProvider with ChangeNotifier {
       }
     }
     catch(e) {
-      // ignore: avoid_print
-      print(e);
+      devLog(e);
     }
   }
 
@@ -1011,21 +1005,18 @@ class SquareProvider with ChangeNotifier {
 
   void printSubmit() {
     String temp = "";
-    // ignore: avoid_print
-    print("");
+    devLog("");
     for(int i = 0 ; i < submit.length ; i++) {
       for(int j = 0 ; j < submit[i].length ; j++) {
         temp += "${submit[i][j]} ";
       }
-      // ignore: avoid_print
-      print("row $i | $temp");
+      devLog("row $i | $temp");
       temp = "";
     }
   }
 
   void printSubmitSimple(List<List<int>> list) {
-    // ignore: avoid_print
-    print("submit : ${list.toString().replaceAll("0, ", "").replaceAll("0", "")}");
+    devLog("submit : ${list.toString().replaceAll("0, ", "").replaceAll("0", "")}");
   }
 
   ///**********************************************************************************
@@ -1070,10 +1061,8 @@ class SquareProvider with ChangeNotifier {
   ///update `puzzle` variable
   Future<void> updateSquareBox(int row, int column, {int? up, int? down, int? left, int? right, Future<void> Function(int, int, String)? callback}) async {
     if(UserInfo.debugMode["print_isUpdating"]! || UserInfo.debugMode["print_methodName"]!) {
-      // ignore: avoid_print
-      print("==============================");
-      // ignore: avoid_print
-      print("call updateSquareBox : $_isUpdating");
+      devLog("==============================");
+      devLog("call updateSquareBox : $_isUpdating");
     }
     while(_isUpdating != 0) {
       await Future.delayed(const Duration(milliseconds: 10));
@@ -1081,8 +1070,7 @@ class SquareProvider with ChangeNotifier {
     await removeHintLine();
     _isUpdating = 1;
     if(UserInfo.debugMode["print_isUpdating"]!) {
-      // ignore: avoid_print
-      print("update updateSquareBox : $_isUpdating");
+      devLog("update updateSquareBox : $_isUpdating");
     }
 
     // 탭/chain merge 직전의 canonical edge 스냅샷. _applyConstraints 가
@@ -1096,7 +1084,7 @@ class SquareProvider with ChangeNotifier {
     Set<int> nearColor = {};
     int lineValue = 0; //new line's value
     String pos = "";
-    //print("up $up down $down left $left right $right");
+    //devLog("up $up down $down left $left right $right");
 
     if (down != null) {
       nearColor = getNearColor(row, column, "down");
@@ -1115,7 +1103,7 @@ class SquareProvider with ChangeNotifier {
       lineValue = left;
       pos = "left";
     }
-    //print("nearColor : $nearColor, lineValue : $lineValue");
+    //devLog("nearColor : $nearColor, lineValue : $lineValue");
 
     //forced line color
     if(lineValue <= 0) {
@@ -1172,7 +1160,7 @@ class SquareProvider with ChangeNotifier {
       }
 
       if(_isUpdating == 1) {
-        //print("standard color is $lineValue");
+        //devLog("standard color is $lineValue");
         //1개 이상의 라인 색을 변경해야 하는 경우
         if (down != null) {
           puzzle[row][column].down = lineValue;
@@ -1199,7 +1187,7 @@ class SquareProvider with ChangeNotifier {
           String pos = oldList[i][2].toString();
 
           setLineColorBox(oldRow, oldColumn, pos, lineValue);
-          //print("set [$oldRow, $oldColumn, $pos, $lineValue]");
+          //devLog("set [$oldRow, $oldColumn, $pos, $lineValue]");
         }
       }
     }
@@ -1226,8 +1214,7 @@ class SquareProvider with ChangeNotifier {
     _isUpdating = 0;
 
     if(UserInfo.debugMode["print_isUpdating"]!) {
-      // ignore: avoid_print
-      print("update updateSquareBox : $_isUpdating");
+      devLog("update updateSquareBox : $_isUpdating");
     }
 
     //check puzzle completion after user input
@@ -1425,11 +1412,11 @@ class SquareProvider with ChangeNotifier {
   Future<List<Widget>> buildSquarePuzzleAnswer(List<List<int>> answer, {bool isContinue = false}) async {
     //resize puzzle
     if(answer.isEmpty) {
-      //print("answer is empty");
+      //devLog("answer is empty");
       return Future.value([]);
     }
     puzzle = initSquarePuzzle(answer[0].length, answer.length ~/ 2);
-    //print("puzzle SquareBoxProvider => row ${puzzle.length}, col ${puzzle[0].length}");
+    //devLog("puzzle SquareBoxProvider => row ${puzzle.length}, col ${puzzle[0].length}");
     List<Widget> columnChildren = [];
 
     //marking answer line
@@ -1468,7 +1455,7 @@ class SquareProvider with ChangeNotifier {
     for(int i = 0 ; i < answer.length ; i++) {      //10 ,11, 10, 11...
       for (int j = 0; j < answer[i].length; j++) {  //3, 5, 7, 9...
         lineType = answer[i][j];
-        //print("list $i $j / $lineType");
+        //devLog("list $i $j / $lineType");
 
         if(i <= 2 && j <= 1) {  //up, down, left, right 모두 존재
           if(i == 0) {
@@ -1842,8 +1829,7 @@ class SquareProvider with ChangeNotifier {
   /// 6. 최종 isWorkingStateConsistent 가 false 면 canonical edge 만 orig 로 되돌림
   Future<void> _applyConstraints() async {
     if (UserInfo.debugMode["print_methodName"]!) {
-      // ignore: avoid_print
-      print("call _applyConstraints");
+      devLog("call _applyConstraints");
     }
 
     final int rows = puzzle.length;

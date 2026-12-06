@@ -22,7 +22,17 @@ abstract class RewardedAdDriver {
   /// 이 플랫폼에서 광고를 지원하는가 (Android/iOS 만).
   bool get supported;
 
-  /// 광고 SDK 초기화.
+  /// 광고 동의(UMP)를 갱신하고, 필요하면(EEA·영국 등) 동의 양식을 보여 준다.
+  /// 광고를 요청해도 되면 true.
+  Future<bool> gatherConsent();
+
+  /// 설정 화면에 "광고 개인정보 설정" 진입점이 필요한가(동의 지역 사용자).
+  Future<bool> privacyOptionsRequired();
+
+  /// 광고 개인정보 설정 양식을 보여 준다(동의 변경). 끝나면 광고를 요청해도 되는지 돌려준다.
+  Future<bool> showPrivacyOptions();
+
+  /// 광고 SDK 초기화. 동의를 받은 뒤(또는 동의가 필요 없을 때)에만 부른다.
   Future<void> initialize();
 
   /// 광고 한 건을 미리 로드 (이미 있으면 무시).
@@ -40,6 +50,7 @@ abstract class RewardedAdDriver {
 ///  - 광고 시청 완료 → true
 ///  - 보상 없이 중간에 닫음 → false
 ///  - 광고 표시 중 재진입 → false
+///  - 광고 동의를 받지 못함(EEA 등에서 거부) → 광고 없이 true
 class HintAdService {
   HintAdService({RewardedAdDriver? driver}) : _driver = driver ?? AdMobDriver();
 
@@ -47,21 +58,58 @@ class HintAdService {
 
   final RewardedAdDriver _driver;
   bool _showing = false;
+  bool _adsAllowed = false;
+  bool _initialized = false;
+
+  /// 광고를 요청해도 되는 상태인가(동의 완료 또는 동의 불필요).
+  bool get adsAllowed => _adsAllowed;
 
   /// 앱 시작 시 한 번 호출 (await 하지 않아도 된다).
+  /// 동의(UMP) → 허용되면 SDK 초기화 → 광고 미리 로드.
   Future<void> init() async {
     if (!_driver.supported) return;
     try {
-      await _driver.initialize();
-      _driver.preload();
+      _adsAllowed = await _driver.gatherConsent();
+      await _startIfAllowed();
     } catch (e) {
       debugPrint('[Ads] init 실패: $e');
+    }
+  }
+
+  Future<void> _startIfAllowed() async {
+    if (!_adsAllowed) return;
+    if (!_initialized) {
+      await _driver.initialize();
+      _initialized = true;
+    }
+    _driver.preload();
+  }
+
+  /// 설정 화면에 "광고 개인정보 설정" 메뉴를 보여야 하는가.
+  Future<bool> privacyOptionsRequired() async {
+    if (!_driver.supported) return false;
+    try {
+      return await _driver.privacyOptionsRequired();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// "광고 개인정보 설정" 양식을 열고, 바뀐 동의에 맞춰 광고 상태를 갱신한다.
+  Future<void> openPrivacyOptions() async {
+    if (!_driver.supported) return;
+    try {
+      _adsAllowed = await _driver.showPrivacyOptions();
+      await _startIfAllowed();
+    } catch (e) {
+      debugPrint('[Ads] 개인정보 설정 양식 오류: $e');
     }
   }
 
   /// 힌트를 보여줘도 되면 true.
   Future<bool> showRewardedForHint() async {
     if (!_driver.supported) return true;
+    if (!_adsAllowed) return true; // 동의 전·거부: 광고 없이 힌트
     if (_showing) return false;
     _showing = true;
     try {
@@ -96,6 +144,41 @@ class AdMobDriver implements RewardedAdDriver {
     if (kIsWeb) return false;
     return defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS;
+  }
+
+  @override
+  Future<bool> gatherConsent() async {
+    final done = Completer<void>();
+    ConsentInformation.instance.requestConsentInfoUpdate(
+      ConsentRequestParameters(),
+      () async {
+        // 동의가 필요한 지역이면 양식을 보여 주고, 아니면 바로 끝난다.
+        await ConsentForm.loadAndShowConsentFormIfRequired((FormError? e) {
+          if (e != null) debugPrint('[Ads] 동의 양식 오류: ${e.message}');
+        });
+        if (!done.isCompleted) done.complete();
+      },
+      (FormError e) {
+        // 갱신 실패(오프라인 등): 이전 세션의 동의 상태로 판단한다.
+        debugPrint('[Ads] 동의 정보 갱신 실패: ${e.message}');
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await done.future;
+    return ConsentInformation.instance.canRequestAds();
+  }
+
+  @override
+  Future<bool> privacyOptionsRequired() async =>
+      await ConsentInformation.instance.getPrivacyOptionsRequirementStatus() ==
+      PrivacyOptionsRequirementStatus.required;
+
+  @override
+  Future<bool> showPrivacyOptions() async {
+    await ConsentForm.showPrivacyOptionsForm((FormError? e) {
+      if (e != null) debugPrint('[Ads] 개인정보 설정 양식 오류: ${e.message}');
+    });
+    return ConsentInformation.instance.canRequestAds();
   }
 
   @override

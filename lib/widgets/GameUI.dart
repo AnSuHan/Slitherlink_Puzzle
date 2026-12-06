@@ -35,7 +35,7 @@ class GameUI {
   Future<void> exitGame() async {
     //when back button click, set class {UserInfo}
     String key = "${MainUI.getProgressKey()}_continue";
-    //print("key : $key");  //square_small_0
+    //devLog("key : $key");  //square_small_0
     await squareProvider.removeHintLine();
     await readSquare.savePuzzle(key);
     await squareProvider.saveDoValue();
@@ -61,7 +61,7 @@ class GameUI {
   Future<void> pauseGame() async {
     //when back button click, set class {UserInfo}
     String key = "${MainUI.getProgressKey()}_continue";
-    //print("key : $key");  //square_small_0
+    //devLog("key : $key");  //square_small_0
     await squareProvider.removeHintLine();
     await readSquare.savePuzzle(key);
     await squareProvider.saveDoValue();

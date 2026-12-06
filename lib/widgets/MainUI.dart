@@ -2,6 +2,8 @@
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../ads/hint_ad_service.dart';
 
 import '../Answer/Answer.dart';
 import '../Front/EnterScene.dart';
@@ -1126,7 +1128,7 @@ class MainUI {
         progressKey = "${selectedType[0]}_${selectedType[1]}_$progress";
         //for debug
         if(selectedMode.compareTo("debug") == 0) {
-          //print("debug key : $progressKey");
+          //devLog("debug key : $progressKey");
           // ignore: use_build_context_synchronously
           changeScene(context, "${progressKey}_test");
           return;
@@ -1160,7 +1162,7 @@ class MainUI {
   }
 
   void changeScene(BuildContext context, String key, {bool isContinue = false}) {
-    //print("change Scene with key : $key, isContinue : $isContinue");
+    //devLog("change Scene with key : $key, isContinue : $isContinue");
     List<String> token = key.split("_");
     bool isDebugMode = selectedMode.compareTo("debug") == 0;
 
@@ -1566,6 +1568,8 @@ class MainUI {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
               ),
+              // 항목이 늘어 작은 화면에서 넘치지 않도록 스크롤
+              child: SingleChildScrollView(
               child: Container(
                 width: 360,
                 padding: const EdgeInsets.all(24),
@@ -1641,6 +1645,42 @@ class MainUI {
                       isDark: isDark,
                       onSelected: (v) => setState(() { tempBtnAlign = v; }),
                     ),
+                    const SizedBox(height: 20),
+
+                    // Privacy: 개인정보처리방침·이용약관 링크, (동의 지역이면) 광고 개인정보 설정
+                    _settingLabel(appLocalizations.translate('MainUI_menuSetting_privacy'), palette),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.privacy_tip_outlined, size: 18),
+                          label: Text(appLocalizations.translate('privacy_policy')),
+                          onPressed: () => launchUrl(
+                            Uri.parse(tempLang == 'korean' ? privacyPolicyUrlKo : privacyPolicyUrlEn),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.description_outlined, size: 18),
+                          label: Text(appLocalizations.translate('terms_of_service')),
+                          onPressed: () => launchUrl(
+                            Uri.parse(tempLang == 'korean' ? termsUrlKo : termsUrlEn),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                        ),
+                        FutureBuilder<bool>(
+                          future: HintAdService.instance.privacyOptionsRequired(),
+                          builder: (context, snap) => snap.data == true
+                              ? TextButton.icon(
+                                  icon: const Icon(Icons.ads_click_outlined, size: 18),
+                                  label: Text(appLocalizations.translate('ad_privacy_options')),
+                                  onPressed: () => HintAdService.instance.openPrivacyOptions(),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
 
                     const SizedBox(height: 28),
 
@@ -1689,6 +1729,7 @@ class MainUI {
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },
@@ -1802,3 +1843,11 @@ class MainUI {
     );
   }
 }
+
+/// 개인정보처리방침 (AnSuHan.github.io). Play 콘솔에 등록하는 주소와 같다.
+const String privacyPolicyUrlEn = 'https://ansuhan.github.io/slitherlink/privacy/';
+const String privacyPolicyUrlKo = 'https://ansuhan.github.io/slitherlink/privacy/ko/';
+
+/// 이용약관 (AnSuHan.github.io).
+const String termsUrlEn = 'https://ansuhan.github.io/slitherlink/terms/';
+const String termsUrlKo = 'https://ansuhan.github.io/slitherlink/terms/ko/';

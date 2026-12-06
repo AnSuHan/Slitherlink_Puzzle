@@ -1,10 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="slitherlink.com.puzzle.glorygem.slitherlink_project">
    <application
-        android:label="slitherlink_project"
+        android:label="Slitherlink"
         android:name="slitherlink.com.puzzle.glorygem.slitherlink_project.MyApplication"
         android:icon="@mipmap/ic_launcher">
-        <!-- AdMob 앱 ID (현재 Google 테스트 ID, 실제 ID 로 교체: docs/ADS.md) -->
+        <!-- AdMob 앱 ID ("Slitherlink Puzzle", ash-update.json 의 admob 설정으로 관리: docs/ADS.md) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-7187962267823593~4078700906"/>

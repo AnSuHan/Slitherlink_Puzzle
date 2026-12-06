@@ -84,5 +84,9 @@
   "solver_done": "Done",
   "solver_stuck": "Cannot make further progress — partial progress kept",
   "solver_labels_full": "Ran out of guess slots — partial progress kept",
-  "solver_ok": "OK"
+  "solver_ok": "OK",
+  "MainUI_menuSetting_privacy": "Privacy",
+  "privacy_policy": "Privacy policy",
+  "terms_of_service": "Terms of service",
+  "ad_privacy_options": "Ad privacy settings"
 }

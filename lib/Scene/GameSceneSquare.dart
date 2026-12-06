@@ -14,6 +14,7 @@ import '../ThemeColor.dart';
 import '../User/UserInfo.dart';
 import '../provider/SquareProvider.dart';
 import '../widgets/GameUI.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 /// 퍼즐 생성 직후 자동풀기 검증(안 풀리면 재생성)을 켤지 여부.
 /// 사용자 요청으로 비활성화됨 — true 로 바꾸면 다시 매 생성마다 검증한다.
@@ -91,7 +92,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     appbarMode = UserInfo.getAppbarMode();
     _focusNode.requestFocus();
 
-    //print("GameSceneStateSquareProvider is start, isContinue : ${widget.isContinue}");
+    //devLog("GameSceneStateSquareProvider is start, isContinue : ${widget.isContinue}");
     super.initState();
     _provider = SquareProvider(isContinue: isContinue, context: context, gameStateSquare: this, loadKey: widget.loadKey);
     readSquare = ReadSquare(squareProvider: _provider, context: context);
@@ -245,8 +246,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     }
     _debugPuzzleInfo = 'Hash: $puzzleHash | Edges: $activeEdges | Force: ${widget.forceNewPuzzle}';
     if (kDebugMode) {
-      // ignore: avoid_print
-      print('PUZZLE DEBUG: $_debugPuzzleInfo | Key: ${widget.loadKey}');
+      devLog('PUZZLE DEBUG: $_debugPuzzleInfo | Key: ${widget.loadKey}');
     }
 
     final String diff = tokens.length >= 4 ? tokens[3] : "normal";
@@ -384,7 +384,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     if (state == AppLifecycleState.paused) {
       // 앱이 백그라운드로 전환될 때 실행할 메소드 호출
       ui.pauseGame();
-      //print("앱이 백그라운드로 이동했습니다.");
+      //devLog("앱이 백그라운드로 이동했습니다.");
     }
   }
 
@@ -651,7 +651,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       inScreen = [inScreen[1] - 3, inScreen[0] - 5];
       displayType = DisplayType.bigPortrait;
     }
-    print("inScreen : $inScreen, $displayType");
+    devLog("inScreen : $inScreen, $displayType");
 
     int row = int.parse(item[0].toString());
     int col = int.parse(item[1].toString());
@@ -664,7 +664,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     }
     else if(col > hintCount[0] - inScreen[0] / 2) {
       xPos = -(hintCount[1] - inScreen[1]) * boxSize;
-      print("in xPos");
+      devLog("in xPos");
     }
     else {
       xPos = -col * boxSize;

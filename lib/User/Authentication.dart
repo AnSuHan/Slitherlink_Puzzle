@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import 'AccountFlow.dart';
 import 'UserInfo.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 /// 10 : 이메일 or 비밀번호 비어 있음
 ///
@@ -92,8 +93,7 @@ class Authentication {
         // 로컬 저장본은 비워서 다음 비로그인 세션에 잔존하지 않도록 함
         await UserInfo.clearLocalCompleted();
       } catch (e) {
-        // ignore: avoid_print
-        print('signUpEmail makeDB failed (will retry on init): $e');
+        devLog('signUpEmail makeDB failed (will retry on init): $e');
         if (e is TimeoutException) {
           // 시간 초과여도 쓰기는 Firestore 큐에 남아 뒤늦게 적용되며, 그 문서에는
           // 로컬 이력이 이미 담겨 있다. 로컬 이력을 남기면 다음 init 이 또 더해
@@ -106,8 +106,7 @@ class Authentication {
       await UserInfo.init();
       return 0;
     } catch (e) {
-      // ignore: avoid_print
-      print('signUpEmail error: $e');
+      devLog('signUpEmail error: $e');
       lastErrorMessage = _mapAuthError(e);
       return 400;
     }
@@ -131,8 +130,7 @@ class Authentication {
       await UserInfo.init();
       return 0;
     } catch (e) {
-      // ignore: avoid_print
-      print('signInEmail error: $e');
+      devLog('signInEmail error: $e');
       lastErrorMessage = _mapAuthError(e);
       return 13;
     }
@@ -154,8 +152,7 @@ class Authentication {
       await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
       return 1;
     } on FirebaseAuthException catch (e) {
-      // ignore: avoid_print
-      print('resetPasswordEmail FirebaseAuthException: ${e.code} ${e.message}');
+      devLog('resetPasswordEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'user-not-found') {
         lastErrorMessage = '해당 이메일로 가입된 계정이 없습니다.';
       } else {
@@ -163,8 +160,7 @@ class Authentication {
       }
       return 13;
     } catch (e) {
-      // ignore: avoid_print
-      print('resetPasswordEmail error: $e');
+      devLog('resetPasswordEmail error: $e');
       lastErrorMessage = '재설정 메일 전송 중 오류가 발생했습니다: $e';
       return 13;
     }
@@ -222,13 +218,11 @@ class Authentication {
       } catch (_) {}
       return 0;
     } on WithdrawDataException catch (e) {
-      // ignore: avoid_print
-      print('withdrawEmail data step failed: $e');
+      devLog('withdrawEmail data step failed: $e');
       lastErrorMessage = '탈퇴를 완료하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해주세요. (계정과 기록은 그대로입니다)';
       return 400;
     } on FirebaseAuthException catch (e) {
-      // ignore: avoid_print
-      print('withdrawEmail FirebaseAuthException: ${e.code} ${e.message}');
+      devLog('withdrawEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'requires-recent-login') {
         lastErrorMessage = '보안을 위해 최근 로그인이 필요합니다. 로그아웃 후 다시 로그인한 뒤 탈퇴를 시도해주세요. (계정과 기록은 그대로입니다)';
       } else {
@@ -236,8 +230,7 @@ class Authentication {
       }
       return 400;
     } catch (e) {
-      // ignore: avoid_print
-      print('withdrawEmail error: $e');
+      devLog('withdrawEmail error: $e');
       lastErrorMessage = '탈퇴 중 오류가 발생했습니다: $e';
       return 400;
     }
@@ -314,7 +307,6 @@ class Authentication {
     final userData = buildUserDoc(user.email, initialCompleted ?? <String, int>{});
 
     await db.collection("users").doc(user.email).set(userData).then((_) =>
-        // ignore: avoid_print
-        print('DocumentSnapshot added with ID: ${user.email}'));
+        devLog('user document created'));
   }
 }

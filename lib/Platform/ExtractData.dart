@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb; // 웹 플랫폼 확인을 위해 추가
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 class ExtractData {
   ///String(JSON) 데이터를 앱 내 저장 공간에 파일로 저장하는 메소드
@@ -11,8 +12,7 @@ class ExtractData {
     try {
       // 웹 플랫폼 확인
       if (kIsWeb) {
-        // ignore: avoid_print
-        print("kIsWeb in ExtractData");
+        devLog("kIsWeb in ExtractData");
         return;
       }
 
@@ -55,11 +55,9 @@ class ExtractData {
       // 파일에 데이터 쓰기
       await file.writeAsString(data);
 
-      // ignore: avoid_print
-      print('파일 저장 성공: $filePath');
+      devLog('파일 저장 성공: $filePath');
     } catch (e) {
-      // ignore: avoid_print
-      print('파일 저장 실패: $e');
+      devLog('파일 저장 실패: $e');
     }
   }
 
@@ -70,8 +68,7 @@ class ExtractData {
     try {
       // 웹 플랫폼 확인
       if (kIsWeb) {
-        // ignore: avoid_print
-        print("kIsWeb in ExtractData");
+        devLog("kIsWeb in ExtractData");
         return;
       }
 
@@ -93,8 +90,7 @@ class ExtractData {
     try {
       // 웹 플랫폼 확인
       if (kIsWeb) {
-        // ignore: avoid_print
-        print("kIsWeb in ExtractData");
+        devLog("kIsWeb in ExtractData");
         return "imported wrong class : $kIsWeb";
       }
       if(prefs.containsKey(key)) {
@@ -121,7 +117,7 @@ class ExtractData {
       await prefs.remove(key);
     }
 
-    //print("now key : ${prefs.getKeys().toList()}");
+    //devLog("now key : ${prefs.getKeys().toList()}");
   }
 
   Future<void> removeKeyAllExcept(bool Function(String key) shouldKeep) async {

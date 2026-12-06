@@ -1,8 +1,10 @@
 // ignore_for_file: file_names
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../User/UserInfo.dart';
+import '../crash_reporting.dart';
 import '../firebase_options.dart';
 import 'EnterScene.dart';
 import '../Platform/ExtractData.dart'
@@ -59,9 +61,17 @@ class SplashState extends State<Splash> {
   }
 
   Future<void> firebase() async {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // Android 는 google-services 플러그인(Crashlytics 용)이 google-services.json 으로
+      // 네이티브 [DEFAULT] 앱을 먼저 만든다. 여기서 다른 options 를 넘기면
+      // [core/duplicate-app] 오류로 앱이 시작되지 않으므로 네이티브 설정을 그대로 쓴다.
+      await Firebase.initializeApp();
+    } else {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+    }
+    setupCrashReporting();
 
     if(FirebaseAuth.instance.currentUser != null) {
       UserInfo.authState = true;

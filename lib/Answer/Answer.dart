@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../MakePuzzle/SlitherlinkGenerator.dart';
 import '../User/UserInfo.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 class Answer {
   bool isFinishInit = false;
@@ -123,8 +124,7 @@ class Answer {
       for(index = 0 ; index < squareAnswer.length ; index++) {
         squareCycle.add(checkCycleSquare(squareAnswer[index]));
       }
-      // ignore: avoid_print
-      print("check square_${size[i]} Cycle : $squareCycle");
+      devLog("check square_${size[i]} Cycle : $squareCycle");
     }
   }
 
@@ -137,8 +137,7 @@ class Answer {
     for(index = 0 ; index < testAnswer.length ; index++) {
       squareCycle.add(checkCycleSquare(testAnswer[index]));
     }
-    // ignore: avoid_print
-    print("check square_test Cycle : $squareCycle");
+    devLog("check square_test Cycle : $squareCycle");
   }
 
   bool checkCycleSquare(List<List<bool>> squareAnswer) {
@@ -172,7 +171,7 @@ class Answer {
   }
 
   bool dfs(List<List<bool>> squareAnswer, List<List<bool>> visited, int x, int y, int parentX, int parentY) {
-    //print("dfs : $x, $y | $parentX, $parentY");
+    //devLog("dfs : $x, $y | $parentX, $parentY");
     int rows = squareAnswer.length;
 
     // 방향 벡터 (상, 하, 좌, 우)
@@ -239,8 +238,7 @@ class Answer {
     }
 
     for (List<double> row in matrix) {
-      // ignore: avoid_print
-      print(row.map((e) => e.toStringAsFixed(2)).toList());
+      devLog(row.map((e) => e.toStringAsFixed(2)).toList());
     }
   }
 

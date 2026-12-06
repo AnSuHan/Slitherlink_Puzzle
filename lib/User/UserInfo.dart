@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 
 import 'AccountFlow.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 class UserInfo {
   // 디버그 전용 기능은 빌드 모드를 따른다 (릴리스 빌드에서는 항상 꺼짐)
@@ -58,8 +59,7 @@ class UserInfo {
         snapshot = await db.collection("users").doc(user.email).get()
             .timeout(const Duration(seconds: 8));
       } catch (e) {
-        // ignore: avoid_print
-        print('UserInfo.init remote load failed: $e');
+        devLog('UserInfo.init remote load failed: $e');
       }
 
       if (snapshot == null) {
@@ -108,8 +108,7 @@ class UserInfo {
             await clearLocalCompleted();
           } catch (e) {
             // 실패하면 로컬 이력을 남겨 두고 다음 실행 때 다시 시도한다
-            // ignore: avoid_print
-            print('UserInfo.init user doc sync failed: $e');
+            devLog('UserInfo.init user doc sync failed: $e');
           }
         }
       }
@@ -142,8 +141,7 @@ class UserInfo {
   }
 
   static void clearPuzzle(String key) {
-    // ignore: avoid_print
-    print("in clearPuzzle : $key");
+    devLog("in clearPuzzle : $key");
     continuePuzzle.remove(key);
     continuePuzzleDate.remove(key);
     saveContinuePuzzle();
@@ -178,8 +176,7 @@ class UserInfo {
           .doc(user.email)
           .set({"completed": {category: FieldValue.increment(1)}}, SetOptions(merge: true))
           .catchError((e) {
-        // ignore: avoid_print
-        print('incrementCompleted remote failed: $e');
+        devLog('incrementCompleted remote failed: $e');
       });
     } else {
       saveCompleted();
@@ -197,8 +194,7 @@ class UserInfo {
               .doc(user.email)
               .set({"completed": completed}, SetOptions(merge: true));
         } catch (e) {
-          // ignore: avoid_print
-          print('saveCompleted remote failed: $e');
+          devLog('saveCompleted remote failed: $e');
         }
       }
     } else {
@@ -312,8 +308,7 @@ class UserInfo {
         ...loadedSettings.map((key, value) => MapEntry(key, value.toString())),
       };
     }
-    // ignore: avoid_print
-    print("setting : $setting");
+    devLog("setting : $setting");
   }
 
   static String getLanguage() {

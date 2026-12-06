@@ -84,5 +84,9 @@
   "solver_done": "완료",
   "solver_stuck": "더 이상 진행할 수 없음 — 현재까지의 진행 상황을 유지합니다",
   "solver_labels_full": "추측 슬롯을 모두 써도 풀지 못함 — 현재까지의 진행 상황을 유지합니다",
-  "solver_ok": "확인"
+  "solver_ok": "확인",
+  "MainUI_menuSetting_privacy": "개인정보",
+  "privacy_policy": "개인정보처리방침",
+  "terms_of_service": "이용약관",
+  "ad_privacy_options": "광고 개인정보 설정"
 }

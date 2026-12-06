@@ -7,13 +7,13 @@ import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:web/web.dart' as web;
+import 'package:slitherlink_project/dev_log.dart';
 
 class ExtractData {
   ///웹 플랫폼에서 데이터를 파일로 저장하고 다운로드하는 메소드
   Future<void> saveStringToFile(String data, String fileName) async {
     if (!kIsWeb) {
-      // ignore: avoid_print
-      print("kIsWeb in ExtractDataWeb");
+      devLog("kIsWeb in ExtractDataWeb");
       return;
     }
 
@@ -32,8 +32,7 @@ class ExtractData {
     anchor.click();
     web.URL.revokeObjectURL(url);
 
-    // ignore: avoid_print
-    print('웹 파일 다운로드 성공: $fileName');
+    devLog('웹 파일 다운로드 성공: $fileName');
   }
 
   ///데이터를 localStorage에 저장

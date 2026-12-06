@@ -117,4 +117,5 @@ Slither_Project/
 - [docs/GAME_LOGIC.md](./docs/GAME_LOGIC.md) - 게임 로직 상세 설명
 - [docs/DATA_MODELS.md](./docs/DATA_MODELS.md) - 데이터 모델 및 저장 구조
 - [docs/ADS.md](./docs/ADS.md) - AdMob 보상형 광고(힌트) 설정 및 실제 ID 전환
+- [docs/RELEASE.md](./docs/RELEASE.md) - Google Play 출시 준비: 서명 키, 처리한 항목, 콘솔에서 할 일
 - [Slither_Project/README.md](./Slither_Project/README.md) - 개발자 메모 (SharedPreferences 키 관리 등)

@@ -43,7 +43,7 @@ class ReadSquare {
     try {
       await read.writeIntData(lineData, key);
     } catch (e) {
-      //print("EXCEPTION $e");
+      //devLog("EXCEPTION $e");
     }
   }
 
@@ -124,7 +124,7 @@ class ReadSquare {
         List.filled(row % 2 == 0 ? puzzle[0].length : puzzle[0].length + 1, 0),
     );
     //10, 20, 20
-    //print("Call savePuzzle ${puzzle.length} ${puzzle[0].length} ${puzzle[1].length}");
+    //devLog("Call savePuzzle ${puzzle.length} ${puzzle[0].length} ${puzzle[1].length}");
 
     for(int i = 0 ; i < puzzle.length ; i++) {
       for(int j = 0 ; j < puzzle[i].length ; j++) {
