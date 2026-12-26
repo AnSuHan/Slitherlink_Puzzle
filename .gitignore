@@ -45,3 +45,4 @@ app.*.map.json
 
 # Claude Code runtime
 .claude/
+tools/results/
