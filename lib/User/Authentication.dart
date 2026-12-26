@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../l10n/app_localizations.dart';
 import 'AccountFlow.dart';
 import 'UserInfo.dart';
 import 'package:slitherlink_project/dev_log.dart';
@@ -28,38 +29,65 @@ import 'package:slitherlink_project/dev_log.dart';
 class Authentication {
   late Size screenSize;
 
-  /// 마지막 인증 에러에 대한 사용자용 메시지 (한국어 기본)
-  String lastErrorMessage = '';
+  /// 마지막 오류의 번역 키(lib/l10n/*/strings_*.arb). 화면에서 [errorText] 로 표시한다.
+  /// 비어 있으면 표시할 오류가 없다.
+  String lastErrorKey = '';
+
+  /// 번역문의 {detail} 자리에 넣을 값 (알 수 없는 Firebase 오류 코드 등).
+  String lastErrorDetail = '';
   String lastErrorCode = '';
 
-  String _mapAuthError(Object e) {
+  /// 앱 언어로 된 마지막 오류 문구. 오류가 없으면 빈 문자열.
+  String errorText(AppLocalizations loc) {
+    if (lastErrorKey.isEmpty) return '';
+    return loc.translate(lastErrorKey).replaceAll('{detail}', lastErrorDetail);
+  }
+
+  void _clearError() {
+    lastErrorKey = '';
+    lastErrorDetail = '';
+    lastErrorCode = '';
+  }
+
+  void _setError(String key, [String detail = '']) {
+    lastErrorKey = key;
+    lastErrorDetail = detail;
+  }
+
+  /// Firebase Auth 오류 코드 → 번역 키.
+  static String authErrorKey(String code) {
+    switch (code) {
+      case 'email-already-in-use':
+        return 'auth_err_email_in_use';
+      case 'invalid-email':
+        return 'auth_err_invalid_email';
+      case 'operation-not-allowed':
+        return 'auth_err_not_allowed';
+      case 'weak-password':
+        return 'auth_err_weak_password';
+      case 'network-request-failed':
+        return 'auth_err_network';
+      case 'too-many-requests':
+        return 'auth_err_too_many';
+      case 'user-disabled':
+        return 'auth_err_disabled';
+      case 'user-not-found':
+      case 'wrong-password':
+      case 'invalid-credential':
+        return 'auth_err_wrong_credential';
+      default:
+        return 'auth_err_generic';
+    }
+  }
+
+  void _mapAuthError(Object e) {
     if (e is FirebaseAuthException) {
       lastErrorCode = e.code;
-      switch (e.code) {
-        case 'email-already-in-use':
-          return '이미 가입된 이메일입니다. 로그인하거나 다른 이메일을 사용하세요.';
-        case 'invalid-email':
-          return '이메일 형식이 올바르지 않습니다.';
-        case 'operation-not-allowed':
-          return '이메일/비밀번호 가입이 비활성화되어 있습니다. 관리자에게 문의하세요. (Firebase 콘솔에서 Email/Password 로그인 활성화 필요)';
-        case 'weak-password':
-          return '비밀번호가 너무 약합니다. 6자 이상으로 설정하세요.';
-        case 'network-request-failed':
-          return '네트워크 연결을 확인해주세요.';
-        case 'too-many-requests':
-          return '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.';
-        case 'user-disabled':
-          return '비활성화된 계정입니다.';
-        case 'user-not-found':
-        case 'wrong-password':
-        case 'invalid-credential':
-          return '이메일 또는 비밀번호가 올바르지 않습니다.';
-        default:
-          return '인증 오류: ${e.message ?? e.code}';
-      }
+      _setError(authErrorKey(e.code), e.code);
+      return;
     }
     lastErrorCode = 'unknown';
-    return '알 수 없는 오류: $e';
+    _setError('auth_err_unknown');
   }
 
   void setScreenSize(Size size) {
@@ -75,8 +103,7 @@ class Authentication {
     }
 
     try {
-      lastErrorMessage = '';
-      lastErrorCode = '';
+      _clearError();
       // 회원가입 직전 비로그인 상태에서 쌓인 로컬 완료 이력을 캡처해 새 계정으로 이관
       final Map<String, int> migrating = Map<String, int>.from(UserInfo.completed);
       await FirebaseAuth.instance.createUserWithEmailAndPassword(
@@ -107,7 +134,7 @@ class Authentication {
       return 0;
     } catch (e) {
       devLog('signUpEmail error: $e');
-      lastErrorMessage = _mapAuthError(e);
+      _mapAuthError(e);
       return 400;
     }
   }
@@ -117,8 +144,7 @@ class Authentication {
       return 10;
     }
     try {
-      lastErrorMessage = '';
-      lastErrorCode = '';
+      _clearError();
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
         password: password,
@@ -131,7 +157,7 @@ class Authentication {
       return 0;
     } catch (e) {
       devLog('signInEmail error: $e');
-      lastErrorMessage = _mapAuthError(e);
+      _mapAuthError(e);
       return 13;
     }
   }
@@ -144,8 +170,7 @@ class Authentication {
       return 11;
     }
     try {
-      lastErrorMessage = '';
-      lastErrorCode = '';
+      _clearError();
       await FirebaseAuth.instance.setLanguageCode(Intl.getCurrentLocale());
       // Firebase 가 이메일로 비밀번호 재설정 링크 (oobCode) 를 발송한다.
       // 사용자는 메일의 링크를 눌러 Firebase 호스팅 페이지에서 새 비밀번호를 입력 → 검증 후 적용.
@@ -154,14 +179,15 @@ class Authentication {
     } on FirebaseAuthException catch (e) {
       devLog('resetPasswordEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'user-not-found') {
-        lastErrorMessage = '해당 이메일로 가입된 계정이 없습니다.';
+        lastErrorCode = e.code;
+        _setError('auth_err_no_account');
       } else {
-        lastErrorMessage = _mapAuthError(e);
+        _mapAuthError(e);
       }
       return 13;
     } catch (e) {
       devLog('resetPasswordEmail error: $e');
-      lastErrorMessage = '재설정 메일 전송 중 오류가 발생했습니다: $e';
+      _setError('auth_err_reset_failed');
       return 13;
     }
   }
@@ -181,11 +207,10 @@ class Authentication {
 
   Future<int> withdrawEmail(BuildContext context) async {
     try {
-      lastErrorMessage = '';
-      lastErrorCode = '';
+      _clearError();
       User? user = FirebaseAuth.instance.currentUser;
       if (user == null) {
-        lastErrorMessage = '로그인된 계정이 없습니다.';
+        _setError('auth_err_not_signed_in');
         return 400;
       }
       // 문서 백업 → 문서 삭제 → 계정 삭제. 계정 삭제가 실패하면 문서를 되살린다.
@@ -219,19 +244,20 @@ class Authentication {
       return 0;
     } on WithdrawDataException catch (e) {
       devLog('withdrawEmail data step failed: $e');
-      lastErrorMessage = '탈퇴를 완료하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해주세요. (계정과 기록은 그대로입니다)';
+      _setError('withdraw_err_data');
       return 400;
     } on FirebaseAuthException catch (e) {
       devLog('withdrawEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'requires-recent-login') {
-        lastErrorMessage = '보안을 위해 최근 로그인이 필요합니다. 로그아웃 후 다시 로그인한 뒤 탈퇴를 시도해주세요. (계정과 기록은 그대로입니다)';
+        lastErrorCode = e.code;
+        _setError('withdraw_err_recent_login');
       } else {
-        lastErrorMessage = _mapAuthError(e);
+        _mapAuthError(e);
       }
       return 400;
     } catch (e) {
       devLog('withdrawEmail error: $e');
-      lastErrorMessage = '탈퇴 중 오류가 발생했습니다: $e';
+      _setError('withdraw_err_generic');
       return 400;
     }
   }

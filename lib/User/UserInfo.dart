@@ -1,5 +1,6 @@
 // ignore_for_file: file_names
 import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 import '../Platform/ExtractData.dart'
 if (dart.library.html) '../Platform/ExtractDataWeb.dart'; // 조건부 import
 
@@ -117,8 +118,8 @@ class UserInfo {
       await loadCompleted();
     }
 
-    //remember setting
-    loadSetting();
+    //remember setting (첫 화면이 언어를 읽기 전에 끝나도록 기다린다)
+    await loadSetting();
     loadContinuePuzzle();
   }
 
@@ -307,8 +308,17 @@ class UserInfo {
         ...setting,
         ...loadedSettings.map((key, value) => MapEntry(key, value.toString())),
       };
+    } else {
+      // 첫 실행(저장된 설정 없음): 앱 언어를 기기 언어에 맞춘다.
+      setting["language"] =
+          defaultLanguageFor(PlatformDispatcher.instance.locale.languageCode);
     }
     devLog("setting : $setting");
+  }
+
+  /// 기기 언어 코드 → 앱 언어 설정값. 한국어 기기는 한국어, 그 밖에는 영어.
+  static String defaultLanguageFor(String languageCode) {
+    return languageCode.toLowerCase() == 'ko' ? "korean" : "english";
   }
 
   static String getLanguage() {

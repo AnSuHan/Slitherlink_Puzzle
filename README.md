@@ -1,6 +1,6 @@
 # Slitherlink Puzzle
 
-Flutter로 개발된 슬리더링크(Slitherlink) 퍼즐 게임입니다. 멀티플랫폼(Android, iOS, Web, Windows, macOS, Linux)을 지원하며, Firebase 기반의 사용자 인증 및 진행 상황 동기화 기능을 제공합니다.
+Flutter로 개발된 슬리더링크(Slitherlink) 퍼즐 게임입니다. 멀티플랫폼(Android, iOS, Web, Windows, macOS, Linux)을 지원하며, Firebase 기반의 사용자 인증과 계정별 완료 기록 저장 기능을 제공합니다 (진행 중인 판과 설정은 기기에만 저장).
 
 ## 목차
 
