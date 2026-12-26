@@ -681,6 +681,41 @@ class SquareProvider with ChangeNotifier {
     difficulty = d;
   }
 
+  /// 정답이 하나뿐인 단서 배치 (rows × cols, 숨김 -1). 씬이 생성 시 만들어
+  /// 정답과 함께 저장한다. null 이면 예전 방식([_maskByDifficulty])으로 가린다.
+  List<List<int>>? clue;
+
+  void setClue(List<List<int>>? c) {
+    clue = c;
+  }
+
+  /// [clue] 를 보드에 적용한다. 크기가 다르거나 공개 단서가 정답과 맞지 않으면
+  /// (다른 판의 배치가 남아 있는 경우 등) 아무것도 바꾸지 않고 false.
+  bool _applyClue() {
+    final List<List<int>>? c = clue;
+    if (c == null || puzzle.isEmpty) return false;
+    final int rows = puzzle.length;
+    final int cols = puzzle[0].length;
+    if (c.length != rows) return false;
+    for (int r = 0; r < rows; r++) {
+      if (c[r].length != cols) return false;
+      for (int col = 0; col < cols; col++) {
+        final int v = c[r][col];
+        if (v >= 0 && v != puzzle[r][col].num) return false;
+      }
+    }
+    for (int r = 0; r < rows; r++) {
+      for (int col = 0; col < cols; col++) {
+        if (c[r][col] < 0) puzzle[r][col].num = -1;
+      }
+    }
+    return true;
+  }
+
+  /// 예전 방식: 정답 해시로 정한 무작위 셀을 가린다 (정답 하나짜리 보장 없음).
+  /// 단서 배치를 저장하지 않은 옛 이어하기 저장본을 똑같이 되살리기 위해 남겨
+  /// 둔다. 비율(어려움 35%)을 바꾸면 옛 저장본의 단서가 달라지므로 고정이다.
+  ///
   /// Hide a deterministic subset of clue cells so the same puzzle + difficulty
   /// always reveals the same set on each load. Seeded by the answer hash so
   /// Continue mode reproduces the original mask without persisting it.
@@ -1436,7 +1471,7 @@ class SquareProvider with ChangeNotifier {
     }
     //marking number with answer
     setNumWithAnswer(puzzle);
-    _maskByDifficulty();
+    if (!_applyClue()) _maskByDifficulty();
     //setDefaultLineStep1(puzzle);
     await clearLineForStart();
 

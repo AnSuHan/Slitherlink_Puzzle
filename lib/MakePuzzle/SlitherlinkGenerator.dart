@@ -2,14 +2,47 @@
 import 'dart:math';
 import 'dart:collection';
 
-/// Difficulty levels for puzzle generation
+/// Difficulty levels for puzzle generation.
+///
+/// [hintRatio] 는 새 퍼즐에서 공개할 단서 비율의 목표값이다. 단서는 정답이 하나만
+/// 남는 범위에서만 지우므로(unique_clues.dart), 목표보다 조금 많이 남을 수 있다.
+/// 어려움 35% 는 정답 하나짜리로는 거의 닿지 않아 45% 로 올렸다. 비율을 바꾸려면
+/// 이 값만 고치면 된다 (사각형·육각형·삼각형·트리헥스 공통).
+///
+/// 이 값은 새로 만드는 퍼즐에만 쓰인다. 정답 하나짜리 생성 이전에 시작한 이어하기
+/// 저장본은 [legacyHintRatio] 로 예전과 똑같이 단서를 가린다.
 enum Difficulty {
   easy(0.80),
   normal(0.55),
-  hard(0.35);
+  hard(0.45);
 
   final double hintRatio;
   const Difficulty(this.hintRatio);
+
+  /// "easy" / "normal" / "hard" (그 밖은 normal).
+  static Difficulty fromName(String? name) {
+    switch (name) {
+      case "easy":
+        return Difficulty.easy;
+      case "hard":
+        return Difficulty.hard;
+      default:
+        return Difficulty.normal;
+    }
+  }
+
+  /// 예전(무작위로 가리던) 방식의 공개 비율. 단서 배치를 저장하지 않은 옛
+  /// 저장본은 정답 해시 + 이 비율로 가림을 다시 만들므로 바꾸면 안 된다.
+  double get legacyHintRatio {
+    switch (this) {
+      case Difficulty.easy:
+        return 0.80;
+      case Difficulty.normal:
+        return 0.55;
+      case Difficulty.hard:
+        return 0.35;
+    }
+  }
 }
 
 /// Slitherlink puzzle data holding edges, solution, and clues

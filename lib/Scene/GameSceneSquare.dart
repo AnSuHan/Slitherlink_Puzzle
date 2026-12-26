@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 import 'package:slitherlink_project/l10n/app_localizations.dart';
 
 import '../MakePuzzle/PuzzleCache.dart';
+import '../MakePuzzle/clue_store.dart';
+import '../MakePuzzle/unique_clues.dart';
 import '../MakePuzzle/ReadSquare.dart';
 import '../MakePuzzle/SlitherlinkGenerator.dart';
 import '../ThemeColor.dart';
@@ -167,6 +169,12 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     isComplete = false;
     List<String> tokens = widget.loadKey.split("_");
     bool isGenerate = tokens.length >= 3 && tokens[1] == "generate";
+    final String diff = tokens.length >= 4 ? tokens[3] : "normal";
+    final double ratio = Difficulty.fromName(diff).hintRatio;
+
+    // 이번 판에 보여 줄 단서 배치 (숨김 -1). null 이면 예전 방식으로 가린다
+    // (정답 하나짜리 생성 이전의 이어하기 저장본, 테스트 퍼즐 등).
+    List<List<int>>? clue;
 
     //load test answer
     if(widget.testMode && tokens.length > 3 && tokens[3].compareTo("test") == 0) {
@@ -178,11 +186,19 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     else if(widget.isContinue) {
       answer = await readSquare.loadPuzzle(widget.loadKey);
       submit = await readSquare.loadPuzzle("${widget.loadKey}_continue");
+      clue = await ClueStore.load(widget.loadKey);
     }
     else if (isGenerate) {
       List<String> sizeParts = tokens[2].split("x");
       int genRows = int.parse(sizeParts[0]);
       int genCols = int.parse(sizeParts[1]);
+
+      if (mounted) {
+        setState(() {
+          _isGenerating = true;
+          _generationStatus = '0%';
+        });
+      }
 
       // Try cache first for instant loading (skip cache if forceNewPuzzle)
       List<List<int>>? cached;
@@ -191,34 +207,36 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       }
 
       if (cached != null) {
-        answer = cached;
-      } else {
-        // No cache or forced new - generate with progress UI
-        if (mounted) {
-          setState(() {
-          _isGenerating = true;
-          _generationStatus = '0%';
+        if (mounted) setState(() => _generationStatus = '30%');
+        // 캐시는 정답 고리만 들고 있으므로 단서 배치는 여기서 만든다.
+        clue = await compute(_carveSquareIsolate, {
+          'answer': cached,
+          'ratio': ratio,
         });
-        }
+        if (clue != null) answer = cached;
+      }
 
+      if (clue == null) {
         if (mounted) setState(() => _generationStatus = '20%');
-
         // Run heavy generation in a separate isolate
-        answer = await compute(_generatePuzzleIsolate, {
+        final gen = await compute(_generateUniqueIsolate, {
           'rows': genRows,
           'cols': genCols,
-          'difficulty': tokens.length >= 4 ? tokens[3] : "normal",
+          'ratio': ratio,
         });
-
-        if (mounted) setState(() => _generationStatus = '90%');
+        answer = gen.answer;
+        clue = gen.clue;
       }
+
+      if (mounted) setState(() => _generationStatus = '90%');
 
       submit = List.generate(answer.length, (row) =>
           List.filled(answer[row].length, 0),
       );
 
-      // 생성된 퍼즐 정답을 저장 (이어하기 시 복원용)
+      // 생성된 퍼즐 정답과 단서 배치를 저장 (이어하기 시 복원용)
       await readSquare.saveAnswer(widget.loadKey, answer);
+      await ClueStore.save(widget.loadKey, clue);
       // 중복 방지를 위해 해시를 seen 집합에 등록
       await PuzzleCache.instance.markPuzzleSeen(answer);
     }
@@ -227,6 +245,15 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       submit = List.generate(answer.length, (row) =>
           List.filled(answer[row].length, 0),
       );
+      // 미리 만든 퍼즐(정답 고정)도 정답 하나짜리 단서 배치를 만든다. 이 고리로는
+      // 안 되면 예전 방식으로 가린다.
+      if (answer.isNotEmpty) {
+        clue = await compute(_carveSquareIsolate, {
+          'answer': answer,
+          'ratio': ratio,
+        });
+      }
+      await ClueStore.save(widget.loadKey, clue);
     }
 
     if (!mounted) return;
@@ -249,10 +276,10 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       devLog('PUZZLE DEBUG: $_debugPuzzleInfo | Key: ${widget.loadKey}');
     }
 
-    final String diff = tokens.length >= 4 ? tokens[3] : "normal";
     _provider.setAnswer(answer);
     _provider.setSubmit(submit);
     _provider.setDifficulty(diff);
+    _provider.setClue(clue);
     _provider.init();
     _provider.setGameField(this);
 
@@ -279,20 +306,24 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
         if (await _provider.canAutoSolve()) break;
         regenerated = true;
         if (mounted) setState(() => _generationStatus = '재생성 중');
-        answer = await compute(_generatePuzzleIsolate, {
+        final gen = await compute(_generateUniqueIsolate, {
           'rows': gRows,
           'cols': gCols,
-          'difficulty': diff,
+          'ratio': ratio,
         });
+        answer = gen.answer;
+        clue = gen.clue;
         submit = List.generate(
             answer.length, (row) => List.filled(answer[row].length, 0));
         _provider.setAnswer(answer);
         _provider.setSubmit(submit);
         _provider.setDifficulty(diff);
+        _provider.setClue(clue);
         _provider.init();
       }
       if (regenerated) {
         await readSquare.saveAnswer(widget.loadKey, answer);
+        await ClueStore.save(widget.loadKey, clue);
         await PuzzleCache.instance.markPuzzleSeen(answer);
       }
     }
@@ -310,15 +341,30 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     });
   }
 
-  /// Top-level function for compute() isolate. Difficulty isn't needed here:
-  /// the generator returns full edge data, and SquareProvider does the
-  /// difficulty-based clue masking on the same answer.
-  static List<List<int>> _generatePuzzleIsolate(Map<String, dynamic> params) {
-    int rows = params['rows'];
-    int cols = params['cols'];
-    final generator = SlitherlinkGenerator(rows, cols);
-    final puzzle = generator.generateSolution();
-    return puzzle.toEdgeFormat();
+  /// compute() 진입점: 새 고리를 만들고 정답이 하나뿐인 단서 배치를 붙인다.
+  /// 단서를 전부 보여도 논리로 안 풀리는 고리는 버리고 다시 만든다.
+  static ({List<List<int>> answer, List<List<int>>? clue}) _generateUniqueIsolate(
+      Map<String, dynamic> params) {
+    final int rows = params['rows'];
+    final int cols = params['cols'];
+    final double ratio = params['ratio'];
+    List<List<int>> answer = const [];
+    for (int attempt = 0; attempt < 30; attempt++) {
+      answer = SlitherlinkGenerator(rows, cols).generateSolution().toEdgeFormat();
+      final clue = carveSquareClues(answer, ratio, budget: kClueCarveBudget);
+      if (clue != null) return (answer: answer, clue: clue);
+    }
+    // 거의 일어나지 않지만, 끝내 못 만들면 예전 방식으로 가린다.
+    return (answer: answer, clue: null);
+  }
+
+  /// compute() 진입점: 주어진 정답(캐시·미리 만든 퍼즐)에 단서 배치를 만든다.
+  static List<List<int>>? _carveSquareIsolate(Map<String, dynamic> params) {
+    return carveSquareClues(
+      (params['answer'] as List).map((r) => (r as List).cast<int>()).toList(),
+      params['ratio'] as double,
+      budget: kClueCarveBudget,
+    );
   }
 
   void _fitPuzzleToScreen() {
