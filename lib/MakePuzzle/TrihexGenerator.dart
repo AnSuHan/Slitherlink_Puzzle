@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:collection';
 
 import 'SlitherlinkGenerator.dart' show Difficulty;
+import 'unique_clues.dart';
 
 /// Slitherlink puzzle on the 3.6.3.6 trihexagonal tiling.
 ///
@@ -51,6 +52,11 @@ class TrihexPuzzle {
   /// Active edges (encoded trihex edges).
   late Set<int> activeEdges;
 
+  /// true 면 hexClue/triClue 가 이미 정답 하나짜리로 가려진 배치다 (provider 가
+  /// 다시 가리지 않는다). 저장 형식의 header 네 번째 값(1)으로 보존된다. 이 값이
+  /// 없는 옛 저장본은 전체 단서를 담고 있으므로 provider 가 예전 방식으로 가린다.
+  bool cluesCarved = false;
+
   TrihexPuzzle(this.rows, this.cols) {
     hexSolution = List.generate(rows, (_) => List.filled(cols, 0));
     hexClue = List.generate(rows, (_) => List.filled(cols, -1));
@@ -80,7 +86,8 @@ class TrihexPuzzle {
   /// Serialise to a `List<List<int>>` that can JSON-roundtrip.
   ///
   /// Layout (one row per section, fixed order):
-  ///   [0] header  : [rows, cols, triCount]
+  ///   [0] header  : [rows, cols, triCount] (+ 1 when clues are carved,
+  ///                 see [cluesCarved])
   ///   [1] hexClue : rows*cols ints, row-major (hex (r, c) → index r*cols + c)
   ///   [2] triIds  : triCount ints, sorted ascending
   ///   [3] triClue : triCount ints, in `triIds` order
@@ -114,7 +121,7 @@ class TrihexPuzzle {
       }
     }
     return [
-      [rows, cols, triangleIds.length],
+      [rows, cols, triangleIds.length, if (cluesCarved) 1],
       hexClueFlat,
       List<int>.from(triangleIds),
       triClueFlat,
@@ -140,6 +147,7 @@ class TrihexPuzzle {
 
     final puzzle = TrihexPuzzle(rows, cols);
     puzzle.triangleIds = List<int>.from(triIds);
+    puzzle.cluesCarved = data[0].length >= 4 && data[0][3] == 1;
 
     final gen = TrihexGenerator(rows, cols);
     int idx = 0;
@@ -170,6 +178,24 @@ class TrihexPuzzle {
         if (triEdgeFlat[teIdx] == 1) puzzle.activeEdges.add(perim[k]);
         teIdx++;
       }
+    }
+    // 가려진 단서가 있으면 위의 clue 기반 값은 0 이 되므로, 정답 변에서 다시 센다.
+    for (int r = 0; r < rows; r++) {
+      for (int c = 0; c < cols; c++) {
+        int n = 0;
+        for (final e in gen.hexCellEdgesOf(r, c)) {
+          if (puzzle.activeEdges.contains(e)) n++;
+        }
+        puzzle.hexSolution[r][c] = n;
+      }
+    }
+    for (final id in triIds) {
+      final rep = tri.rep[id]!;
+      int n = 0;
+      for (final e in gen.triangleEdgesOf(rep[0], rep[1], rep[2])) {
+        if (puzzle.activeEdges.contains(e)) n++;
+      }
+      puzzle.triSolution[id] = n;
     }
     return puzzle;
   }
@@ -444,7 +470,9 @@ class TrihexGenerator {
 
       if (_cellCoverage(puzzle, tri) < 0.90) continue;
 
-      _buildClue(puzzle, tri, difficulty);
+      // 단서를 전부 보여도 논리로 안 풀리는 고리는 버리고 다시 만든다.
+      if (!_buildClue(puzzle, difficulty)) continue;
+      puzzle.cluesCarved = true;
       return puzzle;
     }
     throw Exception('Failed to generate trihex puzzle after 2000 attempts');
@@ -731,31 +759,23 @@ class TrihexGenerator {
     }
   }
 
-  /// Reveal a fraction of clues based on difficulty. Hex and triangle
-  /// cells are mixed and shuffled together so coverage is uniform.
-  void _buildClue(TrihexPuzzle puzzle,
-      ({List<int> ids, Map<int, List<int>> rep}) tri,
-      Difficulty difficulty) {
-    // Cell descriptor: kind=0 hex (r,c), kind=1 tri (triId).
-    final List<List<int>> cells = [];
+  /// 정답이 하나뿐인 단서 배치를 만든다 (unique_clues.dart). 공개 비율은
+  /// [Difficulty.hintRatio] 가 목표이고, 정답이 하나로 남는 범위에서만 지운다.
+  /// 이 고리로는 만들 수 없으면 false.
+  bool _buildClue(TrihexPuzzle puzzle, Difficulty difficulty) {
     for (int r = 0; r < rows; r++) {
       for (int c = 0; c < cols; c++) {
-        cells.add([0, r, c]);
+        puzzle.hexClue[r][c] = puzzle.hexSolution[r][c];
       }
     }
-    for (final id in tri.ids) {
-      cells.add([1, id, 0]);
+    for (final id in puzzle.triangleIds) {
+      puzzle.triClue[id] = puzzle.triSolution[id] ?? 0;
     }
-    cells.shuffle(_random);
-
-    final int toReveal = (cells.length * difficulty.hintRatio).round();
-    for (int j = 0; j < toReveal && j < cells.length; j++) {
-      final c = cells[j];
-      if (c[0] == 0) {
-        puzzle.hexClue[c[1]][c[2]] = puzzle.hexSolution[c[1]][c[2]];
-      } else {
-        puzzle.triClue[c[1]] = puzzle.triSolution[c[1]] ?? 0;
-      }
-    }
+    return carveTrihexClues(
+      puzzle,
+      difficulty.hintRatio,
+      seed: _random.nextInt(0x7FFFFFFF),
+      budget: kClueCarveBudget,
+    );
   }
 }

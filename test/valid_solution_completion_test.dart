@@ -5,11 +5,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:slitherlink_project/MakePuzzle/HexagonGenerator.dart';
 import 'package:slitherlink_project/MakePuzzle/SlitherlinkGenerator.dart'
     show Difficulty;
-import 'package:slitherlink_project/MakePuzzle/TriangleGenerator.dart';
 import 'package:slitherlink_project/MakePuzzle/TrihexGenerator.dart';
 import 'package:slitherlink_project/provider/HexagonProvider.dart';
 import 'package:slitherlink_project/provider/TriangleProvider.dart';
 import 'package:slitherlink_project/provider/TrihexProvider.dart';
+
+import 'support/legacy_masks.dart';
 
 /// 완료 판정 규칙: "닫힌 고리 하나 + 보이는 단서 전부 충족" 이면 완료.
 ///
@@ -57,8 +58,8 @@ void main() {
     await tester.runAsync(() async {
       for (final diff in [Difficulty.easy, Difficulty.normal, Difficulty.hard]) {
         for (int seed = 1; seed <= 8; seed++) {
-          final puzzle =
-              TriangleGenerator(6, 6, seed: seed).generate(difficulty: diff);
+          // 해가 여러 개일 수 있는 옛 방식 보드 (옛 이어하기 저장본과 같은 조건).
+          final puzzle = legacyTrianglePuzzle(6, 6, seed, diff.legacyHintRatio);
           final answer = puzzle.toEdgeFormat();
           final p = TriangleProvider(
               context: ctx, loadKey: 'triangle_generate_6x6');

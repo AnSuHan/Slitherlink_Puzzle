@@ -292,7 +292,9 @@ class TrihexProvider with ChangeNotifier {
     _hintToken++;
     _wrongHintRestore.clear();
     _hintCanvasPos = null;
-    _maskByDifficulty();
+    // 새 퍼즐은 생성 시 정답 하나짜리로 가려 두었다. 표시가 없는 옛 저장본만
+    // 예전 방식으로 가린다.
+    if (!puzzle.cluesCarved) _maskByDifficulty();
     // 갓 로드된 보드는 단서만 보여준다. _applyConstraints 의 look-ahead 추론까지
     // 돌리면 풀 수 없는 대량의 edge 가 즉시 -1 로 칠해지며 정답 라인이 첫
     // 화면에 드러난다(스포일러). 자명한 직접규칙(_propagateDirect)만 적용하고,
@@ -301,6 +303,9 @@ class TrihexProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// 예전 방식 (정답 하나짜리 보장 없음). 옛 이어하기 저장본을 똑같이 되살리기
+  /// 위해 남겨 둔다 — 비율을 바꾸면 안 된다.
+  ///
   /// Hide a deterministic subset of clue cells based on difficulty. Same
   /// strategy as HexagonProvider — seeded by the answer hash so Continue
   /// reproduces the mask without storing it.

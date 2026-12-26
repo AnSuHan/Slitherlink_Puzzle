@@ -101,6 +101,34 @@ class HexagonProvider with ChangeNotifier {
     difficulty = d;
   }
 
+  /// 정답이 하나뿐인 단서 배치 (rows × cols, 숨김 -1). 씬이 생성 시 만들어
+  /// 정답과 함께 저장한다. null 이면 예전 방식([_maskByDifficulty])으로 가린다.
+  List<List<int>>? clue;
+
+  void setClue(List<List<int>>? c) {
+    clue = c;
+  }
+
+  /// [clue] 를 보드에 적용한다. 크기가 다르거나 공개 단서가 정답과 맞지 않으면
+  /// 아무것도 바꾸지 않고 false.
+  bool _applyClue() {
+    final List<List<int>>? c = clue;
+    if (c == null || c.length != rows) return false;
+    for (int r = 0; r < rows; r++) {
+      if (c[r].length != cols) return false;
+      for (int col = 0; col < cols; col++) {
+        final int v = c[r][col];
+        if (v >= 0 && v != puzzle[r][col].num) return false;
+      }
+    }
+    for (int r = 0; r < rows; r++) {
+      for (int col = 0; col < cols; col++) {
+        if (c[r][col] < 0) puzzle[r][col].num = -1;
+      }
+    }
+    return true;
+  }
+
   Future<void> init() async {
     // 새 보드를 올린다 — 이전 보드에서 돌던 힌트 탐색 결과는 버린다.
     _hintToken++;
@@ -188,9 +216,12 @@ class HexagonProvider with ChangeNotifier {
         puzzle[r][c].num = count;
       }
     }
-    _maskByDifficulty();
+    if (!_applyClue()) _maskByDifficulty();
   }
 
+  /// 예전 방식 (정답 하나짜리 보장 없음). 단서 배치를 저장하지 않은 옛 이어하기
+  /// 저장본을 똑같이 되살리기 위해 남겨 둔다 — 비율을 바꾸면 안 된다.
+  ///
   /// Hide a deterministic subset of clue cells so the same puzzle + difficulty
   /// always reveals the same set on each load. Seeded by the answer hash so
   /// Continue mode reproduces the original mask without needing to persist it.

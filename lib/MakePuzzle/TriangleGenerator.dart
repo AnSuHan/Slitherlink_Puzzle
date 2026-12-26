@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:collection';
 
 import 'SlitherlinkGenerator.dart' show Difficulty;
+import 'unique_clues.dart';
 
 /// Slitherlink puzzle on an equilateral-triangle zigzag grid.
 ///
@@ -182,7 +183,8 @@ class TriangleGenerator {
 
       if (_cellCoverage(puzzle) < _minCoverage) continue;
 
-      _buildClue(puzzle, difficulty);
+      // 단서를 전부 보여도 논리로 안 풀리는 고리는 버리고 다시 만든다.
+      if (!_buildClue(puzzle, difficulty)) continue;
       return puzzle;
     }
     throw Exception('Failed to generate triangle puzzle after 3000 attempts');
@@ -391,21 +393,18 @@ class TriangleGenerator {
     }
   }
 
-  void _buildClue(TrianglePuzzle puzzle, Difficulty difficulty) {
-    final int total = rows * _triPerRow;
-    final int toReveal = (total * difficulty.hintRatio).round();
-
-    final List<List<int>> cells = [];
-    for (int r = 0; r < rows; r++) {
-      for (int i = 0; i < _triPerRow; i++) {
-        cells.add([r, i]);
-      }
-    }
-    cells.shuffle(_random);
-
-    for (int j = 0; j < toReveal && j < cells.length; j++) {
-      puzzle.clue[cells[j][0]][cells[j][1]] =
-          puzzle.solution[cells[j][0]][cells[j][1]];
-    }
+  /// 정답이 하나뿐인 단서 배치를 만든다 (unique_clues.dart). 공개 비율은
+  /// [Difficulty.hintRatio] 가 목표이고, 정답이 하나로 남는 범위에서만 지운다.
+  /// 이 고리로는 만들 수 없으면 false.
+  bool _buildClue(TrianglePuzzle puzzle, Difficulty difficulty) {
+    final List<List<int>>? clue = carveTriangleClues(
+      puzzle,
+      difficulty.hintRatio,
+      seed: _random.nextInt(0x7FFFFFFF),
+      budget: kClueCarveBudget,
+    );
+    if (clue == null) return false;
+    puzzle.clue = clue;
+    return true;
   }
 }

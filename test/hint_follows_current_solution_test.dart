@@ -13,6 +13,8 @@ import 'package:slitherlink_project/provider/TriangleProvider.dart';
 import 'package:slitherlink_project/provider/TrihexProvider.dart';
 import 'package:slitherlink_project/provider/square_propagation_core.dart';
 
+import 'support/legacy_masks.dart';
+
 /// 힌트 규칙: 저장된 정답이 아니라 "지금 그려 둔 선에서 이어지는 풀이" 를 기준으로
 /// 알려 준다.
 ///
@@ -287,8 +289,9 @@ void main() {
       int altBoards = 0;
       await tester.runAsync(() async {
         for (int seed = 1; seed <= 12; seed++) {
-          final puzzle = TriangleGenerator(6, 6, seed: seed)
-              .generate(difficulty: Difficulty.normal);
+          // 해가 여러 개일 수 있는 옛 방식 보드 (옛 이어하기 저장본과 같은 조건).
+          final puzzle = legacyTrianglePuzzle(
+              6, 6, seed, Difficulty.normal.legacyHintRatio);
           final answer = puzzle.toEdgeFormat();
           final solver = await newBoard(ctx, puzzle);
           await solver.solveHumanLike();

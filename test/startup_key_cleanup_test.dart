@@ -20,6 +20,11 @@ void main() {
       'hexagon_generate_5x5',
       'trihex_generate_5x5',
       'square_small_3_doValue',
+      // 정답 하나짜리 단서 배치 (ClueStore)
+      'square_generate_10x10_hard_clue',
+      'square_small_3_clue',
+      'hexagon_generate_5x5_normal_clue',
+      'triangle_generate_5x5_clue',
     ]) {
       expect(SplashState.shouldKeepKey(key), isTrue, reason: key);
     }

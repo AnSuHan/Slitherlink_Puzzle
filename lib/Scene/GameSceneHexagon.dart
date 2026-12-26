@@ -9,6 +9,9 @@ import 'package:provider/provider.dart';
 import 'package:slitherlink_project/l10n/app_localizations.dart';
 
 import '../MakePuzzle/HexagonGenerator.dart';
+import '../MakePuzzle/SlitherlinkGenerator.dart' show Difficulty;
+import '../MakePuzzle/clue_store.dart';
+import '../MakePuzzle/unique_clues.dart';
 import '../Platform/ExtractData.dart'
   if (dart.library.html) '../Platform/ExtractDataWeb.dart';
 import '../ThemeColor.dart';
@@ -135,6 +138,10 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
 
     List<List<int>> answer;
     List<List<int>> submit;
+    // 정답 하나짜리 단서 배치 (숨김 -1). null 이면 예전 방식으로 가린다.
+    List<List<int>>? clue;
+    final double ratio =
+        Difficulty.fromName(tokens.length >= 4 ? tokens[3] : "normal").hintRatio;
 
     if (widget.isContinue) {
       answer = await _loadSavedPuzzle(widget.loadKey);
@@ -147,6 +154,7 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
         return;
       }
       submit = await _loadSavedPuzzle("${widget.loadKey}_continue");
+      clue = await ClueStore.load(widget.loadKey);
     } else {
       if (mounted) {
         setState(() {
@@ -160,11 +168,14 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
       int genCols = int.parse(sizeParts[1]);
       String diffStr = tokens.length >= 4 ? tokens[3] : "normal";
 
-      answer = await compute(_generateIsolate, {
+      final gen = await compute(_generateIsolate, {
         'rows': genRows,
         'cols': genCols,
         'difficulty': diffStr,
+        'ratio': ratio,
       });
+      answer = gen.answer;
+      clue = gen.clue;
 
       if (mounted) setState(() => _generationStatus = '90%');
 
@@ -172,6 +183,7 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
 
       final prefs = ExtractData();
       await prefs.saveDataToLocal(widget.loadKey, jsonEncode(answer));
+      await ClueStore.save(widget.loadKey, clue);
     }
 
     if (!mounted) return;
@@ -191,6 +203,7 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
     _provider.setAnswer(answer);
     _provider.setSubmit(submit);
     _provider.setDifficulty(diffStr2);
+    _provider.setClue(clue);
     _provider.init();
 
     // 백그라운드 검증: 생성된 퍼즐이 자동풀기(추측+백트래킹 완전탐색)로 실제
@@ -212,18 +225,23 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
         await Future.delayed(const Duration(milliseconds: 16));
         if (await _provider.canAutoSolve()) break;
         if (mounted) setState(() => _generationStatus = '재생성 중');
-        answer = await compute(_generateIsolate, {
+        final gen = await compute(_generateIsolate, {
           'rows': gRows,
           'cols': gCols,
           'difficulty': diffStr2,
+          'ratio': ratio,
         });
+        answer = gen.answer;
+        clue = gen.clue;
         submit =
             List.generate(answer.length, (r) => List.filled(answer[r].length, 0));
         final prefs = ExtractData();
         await prefs.saveDataToLocal(widget.loadKey, jsonEncode(answer));
+        await ClueStore.save(widget.loadKey, clue);
         _provider.setAnswer(answer);
         _provider.setSubmit(submit);
         _provider.setDifficulty(diffStr2);
+        _provider.setClue(clue);
         _provider.init();
       }
     }
@@ -248,14 +266,21 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
     return [];
   }
 
-  /// Difficulty isn't needed here — generator returns full edge data and
-  /// HexagonProvider does the difficulty-based clue masking on the same answer.
-  static List<List<int>> _generateIsolate(Map<String, dynamic> params) {
-    int rows = params['rows'];
-    int cols = params['cols'];
-    final generator = HexagonGenerator(rows, cols);
-    final puzzle = generator.generateSolution();
-    return puzzle.toEdgeFormat();
+  /// compute() 진입점: 새 고리를 만들고 정답이 하나뿐인 단서 배치를 붙인다.
+  /// 단서를 전부 보여도 논리로 안 풀리는 고리는 버리고 다시 만든다.
+  static ({List<List<int>> answer, List<List<int>>? clue}) _generateIsolate(
+      Map<String, dynamic> params) {
+    final int rows = params['rows'];
+    final int cols = params['cols'];
+    final double ratio = params['ratio'];
+    List<List<int>> answer = const [];
+    for (int attempt = 0; attempt < 30; attempt++) {
+      answer = HexagonGenerator(rows, cols).generateSolution().toEdgeFormat();
+      final clue = carveHexagonClues(answer, ratio, budget: kClueCarveBudget);
+      if (clue != null) return (answer: answer, clue: clue);
+    }
+    // 끝내 못 만들면 예전 방식으로 가린다.
+    return (answer: answer, clue: null);
   }
 
   void _fitToScreen() {
@@ -345,7 +370,7 @@ class GameStateHexagon extends State<GameSceneHexagon> with WidgetsBindingObserv
   Future<void> _onNewGame() async {
     await _provider.removeHintLine();
     final prefs = ExtractData();
-    for (final suffix in ["", "_continue"]) {
+    for (final suffix in ["", "_clue", "_continue"]) {
       final k = "${widget.loadKey}$suffix";
       if (await prefs.containsKey(k)) {
         await prefs.removeKey(k);

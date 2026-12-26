@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:slitherlink_project/l10n/app_localizations.dart';
 
+import '../MakePuzzle/SlitherlinkGenerator.dart' show Difficulty;
 import '../MakePuzzle/TrihexGenerator.dart';
 import '../Platform/ExtractData.dart'
   if (dart.library.html) '../Platform/ExtractDataWeb.dart';
@@ -168,6 +169,7 @@ class GameStateTrihex extends State<GameSceneTrihex>
       answer = await compute(_generateIsolate, {
         'rows': genRows,
         'cols': genCols,
+        'difficulty': tokens.length >= 4 ? tokens[3] : "normal",
       });
 
       if (mounted) setState(() => _generationStatus = '90%');
@@ -230,6 +232,7 @@ class GameStateTrihex extends State<GameSceneTrihex>
         answer = await compute(_generateIsolate, {
           'rows': gRows,
           'cols': gCols,
+          'difficulty': diffStr2,
         });
         submit = [];
         final prefs = ExtractData();
@@ -263,13 +266,15 @@ class GameStateTrihex extends State<GameSceneTrihex>
     return [];
   }
 
-  /// Generate a fully-revealed solution; provider does difficulty masking
-  /// from the same answer hash, mirroring HexagonProvider.
+  /// compute() 진입점: 정답이 하나뿐인 단서 배치까지 만든 퍼즐을 저장 형식으로
+  /// 돌려준다. 단서 배치는 저장 형식 안에 들어 있어(header 의 표시값 1) 이어하기도
+  /// 그대로 복원된다. 표시값이 없는 옛 저장본은 provider 가 예전 방식으로 가린다.
   static List<List<int>> _generateIsolate(Map<String, dynamic> params) {
-    int rows = params['rows'];
-    int cols = params['cols'];
+    final int rows = params['rows'];
+    final int cols = params['cols'];
     final generator = TrihexGenerator(rows, cols);
-    final puzzle = generator.generateSolution();
+    final puzzle = generator.generate(
+        difficulty: Difficulty.fromName(params['difficulty'] as String?));
     return puzzle.toAnswerFormat(generator);
   }
 
