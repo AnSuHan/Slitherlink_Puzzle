@@ -1,7 +1,6 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import '../provider/square_propagation_core.dart';
 import 'HexagonGenerator.dart';
 import 'TriangleGenerator.dart';
 import 'TrihexGenerator.dart';
@@ -13,6 +12,8 @@ import 'TrihexGenerator.dart';
 // 끝까지 풀린다"는 성질이 유지될 때만 단서를 지운다. 논리 추론의 각 단계는
 // 모든 해에서 성립하는 사실만 확정하므로(건전한 규칙), 논리로 끝까지 풀린
 // 단서 배치는 해가 정확히 하나다. 그 해는 단서를 만든 정답 고리와 같다.
+//
+// 모든 도형이 같은 그래프 솔버(GraphLogicSolver)를 쓴다.
 //
 // 지울 때는 셀을 무작위로 섞어 묶음 단위로 지워 보고, 실패하면 묶음을 반으로
 // 나눠 다시 시도한다. 목표 공개 비율에 닿거나 더 지울 수 없으면 멈춘다.
@@ -100,63 +101,8 @@ int clueSeed(List<List<int>> answer, double ratio) {
 }
 
 // ---------------------------------------------------------------------------
-// 사각형: 앱의 자동풀기와 같은 전파 엔진(square_propagation_core)을 쓴다.
+// 사각형
 // ---------------------------------------------------------------------------
-
-/// 사각형 보드가 보이는 단서만으로 추측 없이 끝까지 풀리는지.
-///
-/// 직접규칙 + 안팎 색칠 전파를 돌리고, 미정 변마다 "그어 본다 / 지워 본다"
-/// 가설을 세워 모순이 나면 반대로 확정한다. 확정할 것이 없을 때까지 반복해
-/// 모든 변이 정해지고 하나의 닫힌 고리가 되면 참.
-bool isSquareUniqueByLogic(List<List<int>> nums, int rows, int cols) {
-  final List<List<int>> w = emptyWorkingGrid(rows, cols);
-  bool prop() {
-    propagateDirectAndColoringSquare(w, rows, cols, nums);
-    return isWorkingStateConsistent(w, rows, cols, nums) &&
-        !hasInconsistentLoopTopology(w, rows, cols);
-  }
-
-  if (!prop()) return false;
-  final List<int> ch = <int>[];
-  bool hyp(int i, int j, int v) {
-    ch
-      ..clear()
-      ..add(i * 1024 + j);
-    w[i][j] = v;
-    final bool contradiction =
-        propagateHypothesisSquare(w, rows, cols, nums, changes: ch);
-    for (final p in ch) {
-      w[p ~/ 1024][p & 1023] = 0;
-    }
-    return contradiction;
-  }
-
-  bool progress = true;
-  while (progress) {
-    progress = false;
-    for (int i = 0; i < w.length; i++) {
-      for (int j = 0; j < w[i].length; j++) {
-        if (w[i][j] != 0) continue;
-        if (hyp(i, j, 1)) {
-          w[i][j] = -1;
-        } else if (hyp(i, j, -1)) {
-          w[i][j] = 1;
-        } else {
-          continue;
-        }
-        if (!prop()) return false;
-        progress = true;
-      }
-    }
-  }
-  for (final row in w) {
-    for (final v in row) {
-      if (v == 0) return false;
-    }
-  }
-  return isSingleClosedLoop(w, rows, cols) &&
-      isWorkingStateConsistent(w, rows, cols, nums);
-}
 
 /// 사각형 정답(앱의 edge 형식: 짝수 행 가로변, 홀수 행 세로변)에서 셀별 단서.
 List<List<int>> squareCluesFromAnswer(List<List<int>> answer) {
@@ -186,12 +132,15 @@ List<List<int>>? carveSquareClues(
   final int rows = full2d.length;
   if (rows == 0) return null;
   final int cols = full2d[0].length;
-  final List<int> full = [for (final row in full2d) ...row];
-  final List<int>? flat = carveClues(
-    full,
-    revealTarget(full.length, ratio),
-    Random(seed ?? clueSeed(answer, ratio)),
-    (c) => isSquareUniqueByLogic(_unflatten(c, rows, cols), rows, cols),
+  // 아래의 공용 그래프 솔버를 쓴다. 앱 자동풀기 엔진(square_propagation_core)
+  // 으로 같은 판정을 하면 결과는 같지만 10~80배 느리다 (20x20 어려움이 3초
+  // 예산 안에 64% 에서 멈춘다). 두 엔진의 해 개수 판정이 일치하는지는 테스트가
+  // 확인한다.
+  final List<int>? flat = carveGraphClues(
+    squareGraph(rows, cols),
+    [for (final row in full2d) ...row],
+    ratio,
+    seed ?? clueSeed(answer, ratio),
     budget: budget,
   );
   if (flat == null) return null;
@@ -305,6 +254,10 @@ class GraphLogicSolver {
   final Int32List _deg;
   final Int8List _state;
 
+  /// 마지막 고리 규칙 이후 새로 그은 선이 있는지. 고리 규칙의 결론은 그은 선에만
+  /// 달려 있으므로, X 만 늘었다면 다시 돌릴 필요가 없다 (가설 검사의 대부분).
+  bool _drawnSinceLoop = true;
+
   void _enqueueEdge(int e) {
     for (final f in g.edgeFaces[e]) {
       if (_faceQueued[f] == 0) {
@@ -330,6 +283,7 @@ class GraphLogicSolver {
     if (cur != 0) return false;
     vals[e] = v;
     _trail[_trailLen++] = e;
+    if (v == 1) _drawnSinceLoop = true;
     _enqueueEdge(e);
     return true;
   }
@@ -350,6 +304,8 @@ class GraphLogicSolver {
       vals[_trail[--_trailLen]] = 0;
     }
     _clearQueues();
+    // 되돌린 상태는 고리 규칙까지 적용된 상태였다 (mark 0 은 처음부터 다시).
+    _drawnSinceLoop = mark == 0;
   }
 
   /// 처음 한 번: 모든 면과 꼭짓점을 검사 대상으로 올린다.
@@ -437,6 +393,7 @@ class GraphLogicSolver {
 
   /// 고리 규칙. 모순이면 false. 새로 정한 변이 있으면 큐에 올라간다.
   bool _loopRule() {
+    _drawnSinceLoop = false;
     final int nv = g.vertexCount;
     for (int v = 0; v < nv; v++) {
       _parent[v] = v;
@@ -512,6 +469,7 @@ class GraphLogicSolver {
           }
         }
       }
+      if (!_drawnSinceLoop) return true;
       final int before = _trailLen;
       if (!_loopRule()) {
         _clearQueues();
@@ -658,8 +616,7 @@ List<int>? carveGraphClues(
 // 도형별 그래프와 단서
 // ---------------------------------------------------------------------------
 
-/// 사각형 판 그래프 (검증·테스트용. 앱은 사각형 전용 엔진을 쓴다).
-/// 면 번호 = r * cols + c, 변 순서 = 위, 아래, 왼쪽, 오른쪽.
+/// 사각형 판 그래프. 면 번호 = r * cols + c, 변 순서 = 위, 아래, 왼쪽, 오른쪽.
 LoopGraph squareGraph(int rows, int cols) {
   int v(int r, int c) => r * (cols + 1) + c;
   return LoopGraph.fromFaces([

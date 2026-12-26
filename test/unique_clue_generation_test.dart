@@ -62,9 +62,6 @@ void main() {
             logicTrue++;
             expect(core, SquareVerifyResult.unique, reason: 'seed=$s k=$k');
           }
-          if (isSquareUniqueByLogic(nums, n, n)) {
-            expect(core, SquareVerifyResult.unique, reason: 'core seed=$s k=$k');
-          }
         }
       }
       expect(logicTrue, greaterThan(0));
