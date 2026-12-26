@@ -1,10 +1,14 @@
 // ignore_for_file: file_names
+import 'dart:async' show TimeoutException;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import 'AccountFlow.dart';
 import 'UserInfo.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 /// 10 : 이메일 or 비밀번호 비어 있음
 ///
@@ -75,20 +79,34 @@ class Authentication {
       lastErrorCode = '';
       // 회원가입 직전 비로그인 상태에서 쌓인 로컬 완료 이력을 캡처해 새 계정으로 이관
       final Map<String, int> migrating = Map<String, int>.from(UserInfo.completed);
-      UserCredential userCredential =
       await FirebaseAuth.instance.createUserWithEmailAndPassword(
         email: email,
         password: password,
       );
-      await makeDB(initialCompleted: migrating);
-      // 로컬 저장본은 비워서 다음 비로그인 세션에 잔존하지 않도록 함
-      await UserInfo.clearLocalCompleted();
+      // 여기부터는 계정이 이미 만들어진 상태다. 문서 생성이 실패해도 가입 자체는
+      // 성공으로 처리한다 (실패로 돌려보내면 재시도 시 "이미 가입된 이메일" 이 되어
+      // 복구할 길이 없다). 로컬 완료 이력은 지우지 않고 남겨 두면 UserInfo.init 이
+      // 지금 또는 다음 실행 때 문서를 만들면서 계정으로 옮긴다.
       UserInfo.authState = true;
+      try {
+        await makeDB(initialCompleted: migrating).timeout(const Duration(seconds: 10));
+        // 로컬 저장본은 비워서 다음 비로그인 세션에 잔존하지 않도록 함
+        await UserInfo.clearLocalCompleted();
+      } catch (e) {
+        devLog('signUpEmail makeDB failed (will retry on init): $e');
+        if (e is TimeoutException) {
+          // 시간 초과여도 쓰기는 Firestore 큐에 남아 뒤늦게 적용되며, 그 문서에는
+          // 로컬 이력이 이미 담겨 있다. 로컬 이력을 남기면 다음 init 이 또 더해
+          // 두 번 센다. 그래서 이 경우에는 이관된 것으로 보고 비운다.
+          try {
+            await UserInfo.clearLocalCompleted();
+          } catch (_) {}
+        }
+      }
       await UserInfo.init();
       return 0;
     } catch (e) {
-      // ignore: avoid_print
-      print('signUpEmail error: $e');
+      devLog('signUpEmail error: $e');
       lastErrorMessage = _mapAuthError(e);
       return 400;
     }
@@ -101,7 +119,6 @@ class Authentication {
     try {
       lastErrorMessage = '';
       lastErrorCode = '';
-      UserCredential userCredential =
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
         password: password,
@@ -113,8 +130,7 @@ class Authentication {
       await UserInfo.init();
       return 0;
     } catch (e) {
-      // ignore: avoid_print
-      print('signInEmail error: $e');
+      devLog('signInEmail error: $e');
       lastErrorMessage = _mapAuthError(e);
       return 13;
     }
@@ -136,8 +152,7 @@ class Authentication {
       await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
       return 1;
     } on FirebaseAuthException catch (e) {
-      // ignore: avoid_print
-      print('resetPasswordEmail FirebaseAuthException: ${e.code} ${e.message}');
+      devLog('resetPasswordEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'user-not-found') {
         lastErrorMessage = '해당 이메일로 가입된 계정이 없습니다.';
       } else {
@@ -145,8 +160,7 @@ class Authentication {
       }
       return 13;
     } catch (e) {
-      // ignore: avoid_print
-      print('resetPasswordEmail error: $e');
+      devLog('resetPasswordEmail error: $e');
       lastErrorMessage = '재설정 메일 전송 중 오류가 발생했습니다: $e';
       return 13;
     }
@@ -174,36 +188,49 @@ class Authentication {
         lastErrorMessage = '로그인된 계정이 없습니다.';
         return 400;
       }
-      // Firestore 문서 먼저 삭제
-      try {
-        await deleteDB();
-      } catch (e) {
-        // ignore: avoid_print
-        print('deleteDB during withdraw failed: $e');
-      }
-      // Firebase 계정 삭제
-      await user.delete();
+      // 문서 백업 → 문서 삭제 → 계정 삭제. 계정 삭제가 실패하면 문서를 되살린다.
+      // (규칙상 문서는 로그인한 본인만 지울 수 있어 계정보다 먼저 지워야 한다)
+      final docRef = FirebaseFirestore.instance.collection("users").doc(user.email);
+      await runWithdraw(
+        // 서버에서 직접 읽는다: 오프라인이면 여기서 바로 실패해 아무것도 지우지 않는다
+        readDoc: () async {
+          final snapshot = await docRef
+              .get(const GetOptions(source: Source.server))
+              .timeout(const Duration(seconds: 10));
+          return snapshot.exists ? snapshot.data() : null;
+        },
+        deleteDoc: () => docRef.delete().timeout(const Duration(seconds: 10)),
+        deleteAccount: () => user.delete(),
+        restoreDoc: (data) => docRef.set(data).timeout(const Duration(seconds: 10)),
+      );
       // 로컬 상태 정리
       UserInfo.authState = false;
       UserInfo.completed = {};
       UserInfo.continuePuzzle.clear();
       UserInfo.continuePuzzleDate.clear();
+      // 탈퇴한 계정의 진행 중 퍼즐은 저장본에서도 지우고 메인 화면에 알린다.
+      try {
+        await UserInfo.saveContinuePuzzle();
+      } catch (_) {}
+      UserInfo.continueChanged.value++;
       try {
         await FirebaseAuth.instance.signOut();
       } catch (_) {}
       return 0;
+    } on WithdrawDataException catch (e) {
+      devLog('withdrawEmail data step failed: $e');
+      lastErrorMessage = '탈퇴를 완료하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해주세요. (계정과 기록은 그대로입니다)';
+      return 400;
     } on FirebaseAuthException catch (e) {
-      // ignore: avoid_print
-      print('withdrawEmail FirebaseAuthException: ${e.code} ${e.message}');
+      devLog('withdrawEmail FirebaseAuthException: ${e.code} ${e.message}');
       if (e.code == 'requires-recent-login') {
-        lastErrorMessage = '보안을 위해 최근 로그인이 필요합니다. 로그아웃 후 다시 로그인한 뒤 탈퇴를 시도해주세요.';
+        lastErrorMessage = '보안을 위해 최근 로그인이 필요합니다. 로그아웃 후 다시 로그인한 뒤 탈퇴를 시도해주세요. (계정과 기록은 그대로입니다)';
       } else {
         lastErrorMessage = _mapAuthError(e);
       }
       return 400;
     } catch (e) {
-      // ignore: avoid_print
-      print('withdrawEmail error: $e');
+      devLog('withdrawEmail error: $e');
       lastErrorMessage = '탈퇴 중 오류가 발생했습니다: $e';
       return 400;
     }
@@ -264,9 +291,11 @@ class Authentication {
   }
 
   bool isEmail(String input) {
-    // RFC 5322에 따른 간단한 이메일 형식 검증
-    final emailRegExp =
-    RegExp(r'^[a-zA-Z\d.]+@[a-zA-Z\d]+\.[a-zA-Z]+$', caseSensitive: false);
+    // 간단한 이메일 형식 검증. 아이디에는 영문/숫자와 . _ - + 등을, 도메인에는
+    // 하이픈과 여러 단계(예: naver.co.kr, school.ac.kr)를 허용한다.
+    final emailRegExp = RegExp(
+        r"^[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+)*"
+        r"@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$");
 
     return emailRegExp.hasMatch(input);
   }
@@ -275,49 +304,9 @@ class Authentication {
     FirebaseFirestore db = FirebaseFirestore.instance;
     User user = FirebaseAuth.instance.currentUser!;
 
-    final account = <String, dynamic> {
-      "email": user.email,
-    };
-
-    final progress = <String, dynamic> {
-      "square_small": 0,
-      "triangle_small": 0,
-    };
-
-    final userData = {
-      "account": account,
-      "progress": progress,
-      "completed": initialCompleted ?? <String, int>{},
-    };
+    final userData = buildUserDoc(user.email, initialCompleted ?? <String, int>{});
 
     await db.collection("users").doc(user.email).set(userData).then((_) =>
-        // ignore: avoid_print
-        print('DocumentSnapshot added with ID: ${user.email}'));
-  }
-
-  Future<int> deleteDB() async {
-    try {
-      User? user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        FirebaseFirestore db = FirebaseFirestore.instance;
-
-        await db.collection("users").doc(user.email).delete().then((_) {
-          // ignore: avoid_print
-          print("User document with email ${user.email} deleted from Firestore.");
-        }).catchError((error) {
-          // ignore: avoid_print
-          print("Failed to delete user document: $error");
-          throw Exception("Failed to delete user document");
-        });
-
-        return 0;
-      }
-    } catch (e) {
-      // ignore: avoid_print
-      print("Error during withdrawal: $e");
-      throw Exception("Database deletion failed");
-    }
-
-    return 400;
+        devLog('user document created'));
   }
 }

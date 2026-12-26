@@ -1,5 +1,5 @@
 name: slitherlink_project
-description: A new Flutter project.
+description: "Slitherlink — draw one closed loop that satisfies every number clue (square, triangle, hexagon, trihex boards)."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -33,7 +33,7 @@ dependencies:
 
   collection: ^1.15.0
   shared_preferences: ^2.0.7
-  provider: ^5.0.0
+  provider: ^6.1.5
   intl: ^0.20.2
   flutter_localizations:
     sdk: flutter
@@ -47,9 +47,16 @@ dependencies:
   cloud_firestore: ^6.1.3
   pool: ^1.5.1
   path_provider: ^2.0.11
+  web: ^1.1.0
+  google_mobile_ads: ^9.2.0
+  url_launcher: ^6.3.3
+  firebase_crashlytics: ^5.4.1
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  # 기기 점검 (integration_test/, tools/run_device_checks.bat)
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to
@@ -57,7 +64,7 @@ dev_dependencies:
   # activated in the `analysis_options.yaml` file located at the root of your
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
-  flutter_lints: ^2.0.0
+  flutter_lints: ^6.0.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -75,7 +82,9 @@ flutter:
     - assets/images/
     - lib/l10n/en/strings_en.arb
     - lib/l10n/ko/strings_ko.arb
-    - lib/Answer/
+    # JSON 데이터만 번들 (폴더 전체를 넣으면 Answer.dart 소스까지 앱에 포함됨)
+    - lib/Answer/Square_small.json
+    - lib/Answer/Square_generate.json
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware

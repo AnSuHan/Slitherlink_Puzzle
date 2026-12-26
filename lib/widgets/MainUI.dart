@@ -2,11 +2,16 @@
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../ads/hint_ad_service.dart';
 
 import '../Answer/Answer.dart';
 import '../Front/EnterScene.dart';
 import '../Front/HowToPlay.dart';
 import '../Scene/GameSceneSquare.dart';
+import '../Scene/GameSceneTriangle.dart';
+import '../Scene/GameSceneHexagon.dart';
+import '../Scene/GameSceneTrihex.dart';
 import '../ThemeColor.dart';
 import '../User/Authentication.dart';
 import '../User/UserInfo.dart';
@@ -21,8 +26,8 @@ class MainUI {
   List<String> puzzleMode = ["debug", "release"];
   String selectedMode= "release";
 
-  List<String> puzzleType = ["square", "triangle"];
-  static List<String> _puzzleType = ["square", "triangle"];
+  List<String> puzzleType = ["square", "triangle", "hexagon", "trihex"];
+  static List<String> _puzzleType = ["square", "triangle", "hexagon", "trihex"];
   List<String> puzzleSize = ["small", "generate"];
   static List<String> _puzzleSize = ["small", "generate"];
   ///shape, size
@@ -43,15 +48,7 @@ class MainUI {
   final GlobalKey<PopupMenuButtonState<int>> _mainMenuKey = GlobalKey<PopupMenuButtonState<int>>();
   Map<String, String> setting = {};
   List<String> _theme = [];
-  String _themeValue = "default";
-  List<String> _language = [];
-  String _languageValue = "english";
-  List<String> _appbar = [];
-  String _appbarValue = "fixed";
-  List<String> _btnAlignment = [];
-  String _btnAlignmentValue = "right";
 
-  String prevLanguage = "";
 
   late Authentication auth;
   late Answer answer;
@@ -69,8 +66,8 @@ class MainUI {
     required this.context,
   }) {
     auth = Authentication();
-    //subscription of stream
-    checkLanguage().listen((event) {});
+    // 언어 변경은 설정 다이얼로그/디버그 키에서 changeLanguage 를 직접 호출하므로
+    // 1초 폴링 스트림(checkLanguage)은 불필요 → 제거(상시 웨이크업 제거)
     answer = Answer(context: context, loadPreset: true);
   }
 
@@ -80,22 +77,6 @@ class MainUI {
 
   void updateUI() {
     onUpdate();
-  }
-
-  ///check language per 1sec
-  Stream<void> checkLanguage() async* {
-    prevLanguage = "en";
-    while(true) {
-      await Future.delayed(const Duration(seconds: 1));
-      String lang = appLocalizations.locale.languageCode;
-      if(prevLanguage.compareTo(lang) != 0) {
-        enterSceneState.changeLanguage(lang);
-
-        prevLanguage = lang;
-        onUpdate();
-      }
-      yield null;
-    }
   }
 
   PopupMenuButton getMainMenu(BuildContext context) {
@@ -167,7 +148,6 @@ class MainUI {
                                 : screenSize.width * 0.4;
                             double labelWidth = containerWidth * 0.2;
 
-                            double buttonHeight = 0;
                             // Create TextPainter for the 'sign up' and 'reset password' buttons
                             TextPainter createTextPainter(String text, double maxWidth) {
                               final textSpan = TextSpan(
@@ -186,13 +166,6 @@ class MainUI {
 
                               // 텍스트를 두 줄로 강제하기 위해 추가 설정
                               textPainter.layout(minWidth: maxWidth, maxWidth: maxWidth);
-
-                              // 한 줄의 높이 계산
-                              final double lineHeight = textPainter.preferredLineHeight;
-
-                              // 텍스트 높이가 두 줄 이상이 되도록 강제
-                              final double calculatedHeight = textPainter.height > lineHeight ? textPainter.height : lineHeight * 2;
-                              buttonHeight = calculatedHeight;
 
                               return textPainter;
                             }
@@ -226,7 +199,8 @@ class MainUI {
                                         ],
                                       ),
                                       const SizedBox(height: 24),
-                                      Column(
+                                      AutofillGroup(
+                                        child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.stretch,
                                         children: [
                                           SizedBox(
@@ -248,6 +222,12 @@ class MainUI {
                                             padding: const EdgeInsets.only(top: 8),
                                             child: TextField(
                                               controller: emailInput,
+                                              autofillHints: const [
+                                                AutofillHints.username,
+                                                AutofillHints.email,
+                                              ],
+                                              keyboardType: TextInputType.emailAddress,
+                                              textInputAction: TextInputAction.next,
                                               onTap: () => SystemChannels.textInput.invokeMethod('TextInput.show'),
                                               style: TextStyle(color: palette['onSurface']),
                                               decoration: InputDecoration(
@@ -294,6 +274,13 @@ class MainUI {
                                             padding: const EdgeInsets.only(top: 8.0),
                                             child: TextField(
                                               controller: passwordInput,
+                                              autofillHints: [
+                                                isSignUpMode
+                                                    ? AutofillHints.newPassword
+                                                    : AutofillHints.password,
+                                              ],
+                                              keyboardType: TextInputType.visiblePassword,
+                                              textInputAction: TextInputAction.done,
                                               onTap: () => SystemChannels.textInput.invokeMethod('TextInput.show'),
                                               obscureText: obscurePassword,
                                               style: TextStyle(color: palette['onSurface']),
@@ -360,6 +347,7 @@ class MainUI {
                                                   setState(() {});
                                                   onUpdate();
                                                   if (errType == 0) {
+                                                    TextInput.finishAutofillContext();
                                                     popupMsg = appLocalizations.translate('complete_sign_up');
                                                     // ignore: use_build_context_synchronously
                                                     Navigator.of(context).pop();
@@ -369,6 +357,7 @@ class MainUI {
                                                   setState(() {});
                                                   onUpdate();
                                                   if (errType == 0) {
+                                                    TextInput.finishAutofillContext();
                                                     popupMsg = appLocalizations.translate('complete_sign_in');
                                                     // ignore: use_build_context_synchronously
                                                     Navigator.of(context).pop();
@@ -511,6 +500,7 @@ class MainUI {
                                                         },
                                                       );
                                                       if (ok != true) return;
+                                                      if (!context.mounted) return;
 
                                                       auth.setScreenSize(screenSize);
                                                       errType = await auth.resetPasswordEmail(context, emailInput.text);
@@ -540,6 +530,7 @@ class MainUI {
                                             ),
                                         ],
                                       ),
+                                      ),
                                     ]
                                 )
                             );
@@ -560,10 +551,10 @@ class MainUI {
         }
         else {
           await UserInfo.init();
+          if (!context.mounted) return;
           int errType = -1;
           String popupMsg = "";
 
-          // ignore: use_build_context_synchronously
           showDialog(
             context: context,
             builder: (BuildContext context) {
@@ -732,6 +723,7 @@ class MainUI {
                                   },
                                 );
                                 if (confirm != true) return;
+                                if (!context.mounted) return;
 
                                 auth.setScreenSize(screenSize);
                                 errType = await auth.withdrawEmail(context);
@@ -812,7 +804,9 @@ class MainUI {
     //main local
     _puzzleType = [
       appLocalizations.translate('MainUI_puzzleShape_square'),
-      appLocalizations.translate('MainUI_puzzleShape_triangle')
+      appLocalizations.translate('MainUI_puzzleShape_triangle'),
+      appLocalizations.translate('MainUI_puzzleShape_hexagon'),
+      appLocalizations.translate('MainUI_puzzleShape_trihex'),
     ];
     switch(_selectedType[0]) {
       case "square":
@@ -824,6 +818,16 @@ class MainUI {
       case "삼각형":
         _selectedType[0] = appLocalizations.translate('MainUI_puzzleShape_triangle');
         selectedType[0] = "triangle";
+        break;
+      case "hexagon":
+      case "육각형":
+        _selectedType[0] = appLocalizations.translate('MainUI_puzzleShape_hexagon');
+        selectedType[0] = "hexagon";
+        break;
+      case "trihex":
+      case "트리헥스":
+        _selectedType[0] = appLocalizations.translate('MainUI_puzzleShape_trihex');
+        selectedType[0] = "trihex";
         break;
     }
     _puzzleSize = [
@@ -876,60 +880,6 @@ class MainUI {
       appLocalizations.translate('ThemeName_03'),
     ];
 
-    switch (setting["theme"]) {
-      case "default":
-      case "midnight":
-        _themeValue = appLocalizations.translate('ThemeName_01');
-        break;
-      case "ocean":
-        _themeValue = appLocalizations.translate('ThemeName_02');
-        break;
-      case "sakura":
-        _themeValue = appLocalizations.translate('ThemeName_03');
-        break;
-    }
-
-    _language = [
-      appLocalizations.translate('language_en'),
-      appLocalizations.translate('language_ko')
-    ];
-
-    switch(setting["language"]) {
-      case "english":
-        _languageValue = appLocalizations.translate('language_en');
-        break;
-      case "korean":
-        _languageValue = appLocalizations.translate('language_ko');
-        break;
-    }
-
-    _appbar = [
-      appLocalizations.translate('appbar_mode01'),
-      appLocalizations.translate('appbar_mode02')
-    ];
-
-    switch(setting["appbar_mode"]) {
-      case "fixed":
-        _appbarValue = appLocalizations.translate('appbar_mode01');
-        break;
-      case "toggle":
-        _appbarValue = appLocalizations.translate('appbar_mode02');
-        break;
-    }
-
-    _btnAlignment = [
-      appLocalizations.translate('left'),
-      appLocalizations.translate('right')
-    ];
-
-    switch(setting["button_alignment"]) {
-      case "left":
-        _btnAlignmentValue = appLocalizations.translate('left');
-        break;
-      case "right":
-        _btnAlignmentValue = appLocalizations.translate('right');
-        break;
-    }
   }
 
   //about puzzle difficulty
@@ -1077,6 +1027,16 @@ class MainUI {
       case "삼각형":
         selectedType[0] = "triangle";
         break;
+
+      case "hexagon":
+      case "육각형":
+        selectedType[0] = "hexagon";
+        break;
+
+      case "trihex":
+      case "트리헥스":
+        selectedType[0] = "trihex";
+        break;
     }
     onUpdate();
   }
@@ -1168,7 +1128,7 @@ class MainUI {
         progressKey = "${selectedType[0]}_${selectedType[1]}_$progress";
         //for debug
         if(selectedMode.compareTo("debug") == 0) {
-          //print("debug key : $progressKey");
+          //devLog("debug key : $progressKey");
           // ignore: use_build_context_synchronously
           changeScene(context, "${progressKey}_test");
           return;
@@ -1202,7 +1162,7 @@ class MainUI {
   }
 
   void changeScene(BuildContext context, String key, {bool isContinue = false}) {
-    //print("change Scene with key : $key, isContinue : $isContinue");
+    //devLog("change Scene with key : $key, isContinue : $isContinue");
     List<String> token = key.split("_");
     bool isDebugMode = selectedMode.compareTo("debug") == 0;
 
@@ -1219,7 +1179,23 @@ class MainUI {
         Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) => GameSceneSquare(isContinue: isContinue, loadKey: key),
+              builder: (context) => GameSceneTriangle(isContinue: isContinue, loadKey: key),
+            )
+        );
+        break;
+      case "hexagon":
+        Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => GameSceneHexagon(isContinue: isContinue, loadKey: key),
+            )
+        );
+        break;
+      case "trihex":
+        Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => GameSceneTrihex(isContinue: isContinue, loadKey: key),
             )
         );
         break;
@@ -1248,66 +1224,55 @@ class MainUI {
   /// Chip-style puzzle type selector (shape + size)
   Widget getPuzzleTypeChips(BuildContext context, VoidCallback onUpdate, Map<String, Color> palette) {
     applyLanguageCode();
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+
+    List<String> shapes = ["square", "triangle", "hexagon", "trihex"];
+    List<String> shapeLabels = [
+      appLocalizations.translate('MainUI_puzzleShape_square'),
+      appLocalizations.translate('MainUI_puzzleShape_triangle'),
+      appLocalizations.translate('MainUI_puzzleShape_hexagon'),
+      appLocalizations.translate('MainUI_puzzleShape_trihex'),
+    ];
+    List<IconData> shapeIcons = [
+      Icons.grid_4x4_rounded,
+      Icons.change_history_rounded,
+      Icons.hexagon_outlined,
+      Icons.auto_awesome_mosaic_outlined,
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildLabel(appLocalizations.translate('MainUI_puzzleShape_square'), palette),
-        ..._buildChipGroup(
-          items: ["small", "generate"],
-          labels: [
-            appLocalizations.translate('MainUI_puzzleSize_small'),
-            appLocalizations.translate('MainUI_puzzleSize_generate'),
-          ],
-          selected: selectedType[1],
-          palette: palette,
-          onSelected: (value) {
-            selectedType[1] = value;
-            _selectedType[1] = value == "small"
-                ? appLocalizations.translate('MainUI_puzzleSize_small')
-                : appLocalizations.translate('MainUI_puzzleSize_generate');
-            onUpdate();
-          },
+        // Shape selector
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: List.generate(shapes.length, (i) {
+            bool isSelected = selectedType[0] == shapes[i];
+            return ChoiceChip(
+              avatar: Icon(shapeIcons[i], size: 18, color: isSelected ? palette['accent'] : palette['onSurfaceDim']),
+              label: Text(shapeLabels[i]),
+              selected: isSelected,
+              selectedColor: palette['accent']!.withValues(alpha: 0.2),
+              backgroundColor: palette['surface']!.withValues(alpha: 0.5),
+              labelStyle: TextStyle(
+                color: isSelected ? palette['accent'] : palette['onSurfaceDim'],
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+              ),
+              side: BorderSide(
+                color: isSelected ? palette['accent']! : palette['divider']!,
+                width: isSelected ? 1.5 : 1,
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              onSelected: (_) {
+                selectedType[0] = shapes[i];
+                _selectedType[0] = shapeLabels[i];
+                onUpdate();
+              },
+            );
+          }),
         ),
       ],
     );
-  }
-
-  Widget _buildLabel(String text, Map<String, Color> palette) {
-    return Chip(
-      label: Text(text, style: TextStyle(color: palette['buttonText'], fontWeight: FontWeight.w600)),
-      backgroundColor: palette['primary']!.withOpacity(0.8),
-      side: BorderSide.none,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-    );
-  }
-
-  List<Widget> _buildChipGroup({
-    required List<String> items,
-    required List<String> labels,
-    required String selected,
-    required Map<String, Color> palette,
-    required Function(String) onSelected,
-  }) {
-    return List.generate(items.length, (i) {
-      bool isSelected = selected == items[i];
-      return ChoiceChip(
-        label: Text(labels[i]),
-        selected: isSelected,
-        selectedColor: palette['accent']!.withOpacity(0.2),
-        backgroundColor: palette['surface']!.withOpacity(0.5),
-        labelStyle: TextStyle(
-          color: isSelected ? palette['accent'] : palette['onSurfaceDim'],
-          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-        ),
-        side: BorderSide(
-          color: isSelected ? palette['accent']! : palette['divider']!,
-          width: isSelected ? 1.5 : 1,
-        ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        onSelected: (_) => onSelected(items[i]),
-      );
-    });
   }
 
   /// Chip-style difficulty selector
@@ -1329,8 +1294,8 @@ class MainUI {
           avatar: Icon(icons[i], size: 18, color: isSelected ? palette['accent'] : palette['onSurfaceDim']),
           label: Text(labels[i]),
           selected: isSelected,
-          selectedColor: palette['accent']!.withOpacity(0.2),
-          backgroundColor: palette['surface']!.withOpacity(0.5),
+          selectedColor: palette['accent']!.withValues(alpha: 0.2),
+          backgroundColor: palette['surface']!.withValues(alpha: 0.5),
           labelStyle: TextStyle(
             color: isSelected ? palette['accent'] : palette['onSurfaceDim'],
             fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
@@ -1369,7 +1334,7 @@ class MainUI {
                   activeTrackColor: palette['primary'],
                   inactiveTrackColor: palette['divider'],
                   thumbColor: palette['primary'],
-                  overlayColor: palette['primary']!.withOpacity(0.1),
+                  overlayColor: palette['primary']!.withValues(alpha: 0.1),
                   trackHeight: 3,
                 ),
                 child: Slider(
@@ -1402,7 +1367,7 @@ class MainUI {
                   activeTrackColor: palette['primary'],
                   inactiveTrackColor: palette['divider'],
                   thumbColor: palette['primary'],
-                  overlayColor: palette['primary']!.withOpacity(0.1),
+                  overlayColor: palette['primary']!.withValues(alpha: 0.1),
                   trackHeight: 3,
                 ),
                 child: Slider(
@@ -1531,7 +1496,7 @@ class MainUI {
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: puzzles.length,
-                      separatorBuilder: (_, __) => Divider(height: 1, color: palette['divider']!.withOpacity(0.3)),
+                      separatorBuilder: (_, __) => Divider(height: 1, color: palette['divider']!.withValues(alpha: 0.3)),
                       itemBuilder: (context, index) {
                         final key = puzzles[index];
                         final tokens = key.split("_");
@@ -1603,6 +1568,8 @@ class MainUI {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
               ),
+              // 항목이 늘어 작은 화면에서 넘치지 않도록 스크롤
+              child: SingleChildScrollView(
               child: Container(
                 width: 360,
                 padding: const EdgeInsets.all(24),
@@ -1678,6 +1645,42 @@ class MainUI {
                       isDark: isDark,
                       onSelected: (v) => setState(() { tempBtnAlign = v; }),
                     ),
+                    const SizedBox(height: 20),
+
+                    // Privacy: 개인정보처리방침·이용약관 링크, (동의 지역이면) 광고 개인정보 설정
+                    _settingLabel(appLocalizations.translate('MainUI_menuSetting_privacy'), palette),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.privacy_tip_outlined, size: 18),
+                          label: Text(appLocalizations.translate('privacy_policy')),
+                          onPressed: () => launchUrl(
+                            Uri.parse(tempLang == 'korean' ? privacyPolicyUrlKo : privacyPolicyUrlEn),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.description_outlined, size: 18),
+                          label: Text(appLocalizations.translate('terms_of_service')),
+                          onPressed: () => launchUrl(
+                            Uri.parse(tempLang == 'korean' ? termsUrlKo : termsUrlEn),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                        ),
+                        FutureBuilder<bool>(
+                          future: HintAdService.instance.privacyOptionsRequired(),
+                          builder: (context, snap) => snap.data == true
+                              ? TextButton.icon(
+                                  icon: const Icon(Icons.ads_click_outlined, size: 18),
+                                  label: Text(appLocalizations.translate('ad_privacy_options')),
+                                  onPressed: () => HintAdService.instance.openPrivacyOptions(),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
 
                     const SizedBox(height: 28),
 
@@ -1727,6 +1730,7 @@ class MainUI {
                   ],
                 ),
               ),
+              ),
             );
           },
         );
@@ -1767,7 +1771,7 @@ class MainUI {
               margin: EdgeInsets.only(right: i < 2 ? 8 : 0),
               padding: const EdgeInsets.symmetric(vertical: 12),
               decoration: BoxDecoration(
-                color: isSelected ? color.withOpacity(0.15) : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF5F5F5)),
+                color: isSelected ? color.withValues(alpha: 0.15) : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF5F5F5)),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: isSelected ? color : Colors.transparent,
@@ -1814,7 +1818,7 @@ class MainUI {
               padding: const EdgeInsets.symmetric(vertical: 12),
               decoration: BoxDecoration(
                 color: isSelected
-                    ? palette['primary']!.withOpacity(0.15)
+                    ? palette['primary']!.withValues(alpha: 0.15)
                     : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF5F5F5)),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
@@ -1839,3 +1843,11 @@ class MainUI {
     );
   }
 }
+
+/// 개인정보처리방침 (AnSuHan.github.io). Play 콘솔에 등록하는 주소와 같다.
+const String privacyPolicyUrlEn = 'https://ansuhan.github.io/slitherlink/privacy/';
+const String privacyPolicyUrlKo = 'https://ansuhan.github.io/slitherlink/privacy/ko/';
+
+/// 이용약관 (AnSuHan.github.io).
+const String termsUrlEn = 'https://ansuhan.github.io/slitherlink/terms/';
+const String termsUrlKo = 'https://ansuhan.github.io/slitherlink/terms/ko/';

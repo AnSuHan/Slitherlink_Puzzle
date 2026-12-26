@@ -1,5 +1,4 @@
 // ignore_for_file: file_names
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,7 +23,6 @@ class EnterSceneState extends State<EnterScene> {
   late Size screenSize;
   MainUI? uiNullable;
   late MainUI ui;
-  Timer? _timer;
   late MainScreenProvider _provider;
   bool _providerReady = false;
 
@@ -53,18 +51,18 @@ class EnterSceneState extends State<EnterScene> {
         break;
     }
 
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if(UserInfo.updateContinueWidget) {
-        UserInfo.updateContinueWidget = false;
-        if (_providerReady) _provider.refresh();
-      }
-    });
+    UserInfo.continueChanged.addListener(_onContinueChanged);
+  }
+
+  // 퍼즐 완료 등으로 이어하기 목록이 바뀌면 메인 화면을 갱신한다.
+  void _onContinueChanged() {
+    if (mounted && _providerReady) _provider.refresh();
   }
 
   @override
   void dispose() {
     _focusNode.dispose();
-    _timer?.cancel();
+    UserInfo.continueChanged.removeListener(_onContinueChanged);
     super.dispose();
   }
 
@@ -106,11 +104,11 @@ class EnterSceneState extends State<EnterScene> {
             Locale('ko'),
           ],
           theme: ThemeData(useMaterial3: true),
-          home: RawKeyboardListener(
+          home: KeyboardListener(
             focusNode: _focusNode,
-            onKey: (RawKeyEvent event) {
+            onKeyEvent: (KeyEvent event) {
               if(!useKeyInput) return;
-              if (event is RawKeyDownEvent) {
+              if (event is KeyDownEvent) {
                 if (event.logicalKey == LogicalKeyboardKey.keyR) {
                   refreshContent();
                 }
@@ -160,7 +158,7 @@ class EnterSceneState extends State<EnterScene> {
   AppLocalizations get appLocalizations => ui.appLocalizations;
 }
 
-/// Stateless content widget that rebuilds only via Consumer<MainScreenProvider>
+/// Stateless content widget that rebuilds only via `Consumer<MainScreenProvider>`
 class _MainScreenContent extends StatelessWidget {
   final MainUI ui;
   final AppLocalizations loc;
@@ -295,6 +293,12 @@ class _MainScreenContent extends StatelessWidget {
                               ),
                               const SizedBox(height: 20),
 
+                              // Puzzle shape selector
+                              _miniLabel(loc.translate('MainUI_puzzleShape'), palette),
+                              const SizedBox(height: 8),
+                              _shapeSelector(palette, isDark, prov),
+                              const SizedBox(height: 16),
+
                               // Difficulty selector
                               _miniLabel(loc.translate('MainUI_difficulty'), palette),
                               const SizedBox(height: 8),
@@ -395,12 +399,12 @@ class _MainScreenContent extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: isDark ? palette['cardBg']!.withOpacity(0.75) : palette['cardBg']!.withOpacity(0.95),
+        color: isDark ? palette['cardBg']!.withValues(alpha: 0.75) : palette['cardBg']!.withValues(alpha: 0.95),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: palette['divider']!.withOpacity(0.2)),
+        border: Border.all(color: palette['divider']!.withValues(alpha: 0.2)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.25 : 0.06),
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
             blurRadius: 16,
             offset: const Offset(0, 3),
           ),
@@ -410,71 +414,57 @@ class _MainScreenContent extends StatelessWidget {
     );
   }
 
-  // Mode selector: Preset vs Generate
-  Widget _modeSelector(Map<String, Color> palette, bool isDark, AppLocalizations loc, MainScreenProvider prov) {
+  // Puzzle shape selector
+  Widget _shapeSelector(Map<String, Color> palette, bool isDark, MainScreenProvider prov) {
+    final items = [
+      {"key": "square", "icon": Icons.grid_4x4_rounded, "color": const Color(0xFF42A5F5)},
+      {"key": "triangle", "icon": Icons.change_history_rounded, "color": const Color(0xFF66BB6A)},
+      {"key": "hexagon", "icon": Icons.hexagon_outlined, "color": const Color(0xFFAB47BC)},
+      {"key": "trihex", "icon": Icons.auto_awesome_mosaic_outlined, "color": const Color(0xFFFFA726)},
+    ];
     return Row(
-      children: [
-        _modeButton(
-          label: loc.translate('MainUI_puzzleSize_small'),
-          icon: Icons.list_alt_rounded,
-          isSelected: prov.selectedSize == "small",
-          palette: palette,
-          isDark: isDark,
-          onTap: () => prov.setSize("small"),
-        ),
-        const SizedBox(width: 10),
-        _modeButton(
-          label: loc.translate('MainUI_puzzleSize_generate'),
-          icon: Icons.auto_awesome_rounded,
-          isSelected: prov.selectedSize == "generate",
-          palette: palette,
-          isDark: isDark,
-          onTap: () => prov.setSize("generate"),
-        ),
-      ],
-    );
-  }
+      children: items.map((item) {
+        String key = item["key"] as String;
+        bool isSelected = MainUI.selectedType[0] == key;
+        Color color = item["color"] as Color;
 
-  Widget _modeButton({
-    required String label,
-    required IconData icon,
-    required bool isSelected,
-    required Map<String, Color> palette,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? palette['primary']!.withOpacity(0.15)
-                : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF0F0F5)),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? palette['primary']! : Colors.transparent,
-              width: 2,
-            ),
-          ),
-          child: Column(
-            children: [
-              Icon(icon, color: isSelected ? palette['primary'] : palette['onSurfaceDim'], size: 22),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
-                  color: isSelected ? palette['primary'] : palette['onSurfaceDim'],
+        return Expanded(
+          child: GestureDetector(
+            onTap: () {
+              MainUI.selectedType[0] = key;
+              prov.refresh();
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              margin: EdgeInsets.only(right: key != "trihex" ? 8 : 0),
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: isSelected ? color.withValues(alpha: 0.15) : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF0F0F5)),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isSelected ? color : Colors.transparent,
+                  width: 2,
                 ),
               ),
-            ],
+              child: Column(
+                children: [
+                  Icon(item["icon"] as IconData, color: isSelected ? color : palette['onSurfaceDim'], size: 20),
+                  const SizedBox(height: 2),
+                  Text(
+                    loc.translate('MainUI_puzzleShape_$key'),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                      color: isSelected ? color : palette['onSurfaceDim'],
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      }).toList(),
     );
   }
 
@@ -500,7 +490,7 @@ class _MainScreenContent extends StatelessWidget {
               margin: EdgeInsets.only(right: key != "hard" ? 8 : 0),
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: isSelected ? color.withOpacity(0.15) : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF0F0F5)),
+                color: isSelected ? color.withValues(alpha: 0.15) : (isDark ? const Color(0xFF2A2A4A) : const Color(0xFFF0F0F5)),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   color: isSelected ? color : Colors.transparent,
@@ -552,7 +542,7 @@ class _MainScreenContent extends StatelessWidget {
               activeTrackColor: palette['primary'],
               inactiveTrackColor: palette['divider'],
               thumbColor: palette['primary'],
-              overlayColor: palette['primary']!.withOpacity(0.08),
+              overlayColor: palette['primary']!.withValues(alpha: 0.08),
               trackHeight: 3,
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
             ),
@@ -575,7 +565,7 @@ class _MainScreenContent extends StatelessWidget {
 }
 
 class EnterScene extends StatefulWidget {
-  const EnterScene({Key? key}) : super(key: key);
+  const EnterScene({super.key});
 
   @override
   EnterSceneState createState() => EnterSceneState();

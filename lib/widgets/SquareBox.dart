@@ -24,13 +24,13 @@ class SquareBox extends StatefulWidget {
   HowToPlayState howToPlay = HowToPlayState();
 
   SquareBox({
-    Key? key,
+    super.key,
     this.isFirstRow = false,
     this.isFirstColumn = false,
     required this.row,
     required this.column,
     this.isHowToPlay = false,
-  }) : super(key: key);
+  });
 
   @override
   SquareBoxStateProvider createState() => SquareBoxStateProvider();
@@ -106,24 +106,118 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
     super.dispose();
   }
 
+  /// Per-direction onTap cycle. Used by the line GestureDetectors and the
+  /// transparent box-overlay tap zones (which widen each line's hit area).
+  ///   0/-3   → fresh chain colour
+  ///   color/-5 → -4 (X)
+  ///   -1     → -2 (mark "I disagree with the auto-disable")
+  ///   -2     → -1 (revert to auto-disabled)
+  ///   -4     → 0
+  int _cycleEdgeValue(int v) {
+    if (v == 0 || v == -3) return ThemeColor().getNormalRandom();
+    if (v >= 1 || v == -5) return -4;
+    if (v == -1) return -2;
+    if (v == -2) return -1;
+    if (v == -4) return 0;
+    return v;
+  }
+
+  /// Cycle the edge in [dir] and dispatch to the provider. Used by the
+  /// transparent box-edge overlays that widen each line's tap range — the
+  /// existing line GestureDetectors still handle direct taps on the line.
+  Future<void> _tapEdgeFromOverlay(String dir) async {
+    setState(() {
+      lastClick = dir;
+      switch (dir) {
+        case "up":
+          widget.up = _cycleEdgeValue(widget.up);
+          break;
+        case "down":
+          widget.down = _cycleEdgeValue(widget.down);
+          break;
+        case "left":
+          widget.left = _cycleEdgeValue(widget.left);
+          break;
+        case "right":
+          widget.right = _cycleEdgeValue(widget.right);
+          break;
+      }
+    });
+    final provider = Provider.of<SquareProvider>(context, listen: false);
+    final cb = widget.isHowToPlay
+        ? (int r, int c, String p) async {
+            final howToPlayState =
+                context.findAncestorStateOfType<HowToPlayState>();
+            if (howToPlayState != null) {
+              howToPlayState.checkStep(r, c, p);
+            }
+          }
+        : null;
+    await provider.updateSquareBox(
+      widget.row, widget.column,
+      up: dir == "up" ? widget.up : null,
+      down: dir == "down" ? widget.down : null,
+      left: dir == "left" ? widget.left : null,
+      right: dir == "right" ? widget.right : null,
+      callback: cb,
+    );
+  }
+
+  /// Edge 의 사각형 fill 을 그린다. hint blink 값(-3, -5)일 때만
+  /// AnimatedBuilder 로 _colorAnimation 에 묶여 60Hz 로 repaint 한다.
+  /// 평시값(0/+/−1/−2/−4) 은 정적 Container 로 그려 Consumer rebuild 시에만
+  /// 다시 paint — auto-solver 가 한 클릭 안에서 puzzle 을 여러 번 mutate 하더라도
+  /// 중간 상태가 frame 단위로 새지 않는다.
+  Widget _buildEdgeFill({
+    required int value,
+    required double height,
+    required double width,
+  }) {
+    if (value == -3 || value == -5) {
+      return AnimatedBuilder(
+        animation: _colorAnimation,
+        builder: (context, child) {
+          return Container(
+            height: height,
+            width: width,
+            color: value == -3
+                ? _colorAnimation.value ?? Colors.transparent
+                : _wrongColorAnimation.value ?? Colors.transparent,
+          );
+        },
+      );
+    }
+    return Container(
+      height: height,
+      width: width,
+      color: setupColor(value),
+      child: value == -4
+          ? const Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(Icons.close, color: Colors.black, size: 10),
+              ],
+            )
+          : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isFirstRow = widget.isFirstRow;
     final bool isFirstColumn = widget.isFirstColumn;
 
-    var up = widget.up;
-    var down = widget.down;
-    var left = widget.left;
-    var right = widget.right;
-    var num = widget.num;
-    var boxColor = widget.boxColor;
+    final int row = widget.row;
+    final int column = widget.column;
 
-    int row = widget.row;
-    int column = widget.column;
-
+    // Read all per-edge state via widget.X directly inside the Consumer
+    // builder below — provider.notifyListeners triggers Consumer rebuild but
+    // does NOT re-run State.build, so any var captured here at State.build
+    // time goes stale as soon as another widget mutates puzzle[r][c] (chain
+    // merge in updateSquareBox, or auto-disable in the propagators).
     return Consumer<SquareProvider>(
       builder: (context, squareProvider, child) {
-        boxColor = squareProvider.getBoxColor(row, column);
+        final int boxColor = squareProvider.getBoxColor(row, column);
 
         return Column(
           children: [
@@ -151,22 +245,11 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                       lastClick = "up";
 
                       setState(() {
-                        if(up == 0 || up == -3) {
-                          up = 1;
-                        } else if(up >= 1 || up == -5) {
-                          up = -4;
-                        } else if(up == -1) {
-                          up = -2;
-                        } else if(up == -2) {
-                          up = -1;
-                        } else if(up == -4) {
-                          up = 0;
-                        }
-                        widget.up = up;
+                        widget.up = _cycleEdgeValue(widget.up);
                       });
 
                       await Provider.of<SquareProvider>(context, listen: false)
-                        .updateSquareBox(row, column, up: up,
+                        .updateSquareBox(row, column, up: widget.up,
                         callback: widget.isHowToPlay ? (int row, int col, String pos) async {
                           final howToPlayState = context.findAncestorStateOfType<HowToPlayState>();
                           if (howToPlayState != null) {
@@ -175,27 +258,10 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                         } : null
                       );
                     },
-                    child: AnimatedBuilder(
-                      animation: _colorAnimation,
-                      builder: (context, child) {
-                        return Container(
-                          height: 10,
-                          width: 50,
-                          color: widget.up == -3 ? _colorAnimation.value ?? Colors.transparent
-                              : widget.up == -5 ? _wrongColorAnimation.value ?? Colors.transparent : setupColor(widget.up),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              if (widget.up == -4)
-                                const Icon(
-                                  Icons.close,
-                                  color: Colors.black,
-                                  size: 10,
-                                ),
-                            ],
-                          ),
-                        );
-                      },
+                    child: _buildEdgeFill(
+                      value: widget.up,
+                      height: 10,
+                      width: 50,
                     ),
                   ),
                 ),
@@ -221,22 +287,11 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                       lastClick = "left";
 
                       setState(() {
-                        if(left == 0 || left == -3) {
-                          left = 1;
-                        } else if(left >= 1 || left == -5) {
-                          left = -4;
-                        } else if(left == -1) {
-                          left = -2;
-                        } else if(left == -2) {
-                          left = -1;
-                        } else if(left == -4) {
-                          left = 0;
-                        }
-                        widget.left = left;
+                        widget.left = _cycleEdgeValue(widget.left);
                       });
 
                       await Provider.of<SquareProvider>(context, listen: false)
-                        .updateSquareBox(row, column, left: left,
+                        .updateSquareBox(row, column, left: widget.left,
                         callback: widget.isHowToPlay ? (int row, int col, String pos) async {
                           final howToPlayState = context.findAncestorStateOfType<HowToPlayState>();
                           if (howToPlayState != null) {
@@ -245,38 +300,72 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                         } : null
                       );
                     },
-                    child: AnimatedBuilder(
-                      animation: _colorAnimation,
-                      builder: (context, child) {
-                        return Container(
-                          height: 50,
-                          width: 10,
-                          color: widget.left == -3 ? _colorAnimation.value ?? Colors.transparent
-                              : widget.left == -5 ? _wrongColorAnimation.value ?? Colors.transparent : setupColor(widget.left),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              if (widget.left == -4)
-                                const Icon(
-                                  Icons.close,
-                                  color: Colors.black,
-                                  size: 10,
-                                ),
-                            ],
-                          ),
-                        );
-                      },
+                    child: _buildEdgeFill(
+                      value: widget.left,
+                      height: 50,
+                      width: 10,
                     ),
                   ),
                 ),
-                Container(
-                  height: 50,
-                  width: 50,
-                  color: boxColor == 0 ? settingColor["box"] : settingColor["boxHighLight"],
-                  child: Center(
-                    child: Text(num.toString(), style: TextStyle(color: settingColor["number"])),
-                  ),
-                ),
+                Builder(builder: (_) {
+                  final int num = widget.num;
+                  // Read edge state via widget.X so re-runs triggered by
+                  // provider.notifyListeners (without a State.build) see the
+                  // latest values written by chain merge / propagation.
+                  final int active =
+                      (widget.up    >= 1 ? 1 : 0) +
+                      (widget.down  >= 1 ? 1 : 0) +
+                      (widget.left  >= 1 ? 1 : 0) +
+                      (widget.right >= 1 ? 1 : 0);
+                  // Dim only when this cell has a visible clue and exactly
+                  // `num` lines are drawn. Hidden clues (num<0) skip dimming
+                  // entirely (text isn't rendered for them either).
+                  final Color baseNumColor = settingColor["number"] ?? Colors.black;
+                  final Color textColor = (num >= 0 && active == num)
+                      ? baseNumColor.withValues(alpha: 0.35)
+                      : baseNumColor;
+                  // The whole 50×50 box face is a transparent tap zone: the two
+                  // diagonals split it into 4 triangular quadrants (top→up,
+                  // bottom→down, left→left, right→right), so a tap anywhere in
+                  // the cell registers on the nearest edge — no dead center.
+                  // The thin line GestureDetectors still catch direct line taps.
+                  return SizedBox(
+                    height: 50,
+                    width: 50,
+                    child: Stack(
+                      children: [
+                        Container(
+                          height: 50,
+                          width: 50,
+                          color: boxColor == 0 ? settingColor["box"] : settingColor["boxHighLight"],
+                          child: num < 0 ? null : Center(
+                            child: Text(num.toString(), style: TextStyle(color: textColor)),
+                          ),
+                        ),
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTapUp: (d) {
+                              // a = dy − dx  (>0 → below main diagonal ↘)
+                              // b = dy + dx − 50 (>0 → below anti-diagonal ↙)
+                              final double a = d.localPosition.dy - d.localPosition.dx;
+                              final double b =
+                                  d.localPosition.dy + d.localPosition.dx - 50.0;
+                              final String dir = (a < 0 && b < 0)
+                                  ? "up"
+                                  : (a > 0 && b > 0)
+                                      ? "down"
+                                      : (a > 0)
+                                          ? "left"
+                                          : "right";
+                              _tapEdgeFromOverlay(dir);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
                 SizedBox(
                   height: 50,
                   width: 10,
@@ -285,22 +374,11 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                       lastClick = "right";
 
                       setState(() {
-                        if(right == 0 || right == -3) {
-                          right = 1;
-                        } else if(right >= 1 || right == -5) {
-                          right = -4;
-                        } else if(right == -1) {
-                          right = -2;
-                        } else if(right == -2) {
-                          right = -1;
-                        } else if(right == -4) {
-                          right = 0;
-                        }
-                        widget.right = right;
+                        widget.right = _cycleEdgeValue(widget.right);
                       });
 
                       await Provider.of<SquareProvider>(context, listen: false)
-                        .updateSquareBox(row, column, right: right,
+                        .updateSquareBox(row, column, right: widget.right,
                         callback: widget.isHowToPlay ? (int row, int col, String pos) async {
                           final howToPlayState = context.findAncestorStateOfType<HowToPlayState>();
                           if (howToPlayState != null) {
@@ -309,27 +387,10 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                         } : null
                       );
                     },
-                    child: AnimatedBuilder(
-                      animation: _colorAnimation,
-                      builder: (context, child) {
-                        return Container(
-                          height: 50,
-                          width: 10,
-                          color: widget.right == -3 ? _colorAnimation.value ?? Colors.transparent
-                              : widget.right == -5 ? _wrongColorAnimation.value ?? Colors.transparent : setupColor(widget.right),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              if (widget.right == -4)
-                                const Icon(
-                                  Icons.close,
-                                  color: Colors.black,
-                                  size: 10,
-                                ),
-                            ],
-                          ),
-                        );
-                      },
+                    child: _buildEdgeFill(
+                      value: widget.right,
+                      height: 50,
+                      width: 10,
                     ),
                   ),
                 ),
@@ -359,22 +420,11 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                       lastClick = "down";
 
                       setState(() {
-                        if(down == 0 || down == -3) {
-                          down = 1;
-                        } else if(down >= 1 || down == -5) {
-                          down = -4;
-                        } else if(down == -1) {
-                          down = -2;
-                        } else if(down == -2) {
-                          down = -1;
-                        } else if(down == -4) {
-                          down = 0;
-                        }
-                        widget.down = down;
+                        widget.down = _cycleEdgeValue(widget.down);
                       });
 
                       await Provider.of<SquareProvider>(context, listen: false)
-                        .updateSquareBox(row, column, down: down,
+                        .updateSquareBox(row, column, down: widget.down,
                         callback: widget.isHowToPlay ? (int row, int col, String pos) async {
                           final howToPlayState = context.findAncestorStateOfType<HowToPlayState>();
                           if (howToPlayState != null) {
@@ -383,27 +433,10 @@ class SquareBoxStateProvider extends State<SquareBox> with SingleTickerProviderS
                         } : null
                       );
                     },
-                    child: AnimatedBuilder(
-                      animation: _colorAnimation,
-                      builder: (context, child) {
-                        return Container(
-                          height: 10,
-                          width: 50,
-                          color: widget.down == -3 ? _colorAnimation.value ?? Colors.transparent
-                              : widget.down == -5 ? _wrongColorAnimation.value ?? Colors.transparent : setupColor(widget.down),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              if (widget.down == -4)
-                                const Icon(
-                                  Icons.close,
-                                  color: Colors.black,
-                                  size: 10,
-                                ),
-                            ],
-                          ),
-                        );
-                      },
+                    child: _buildEdgeFill(
+                      value: widget.down,
+                      height: 10,
+                      width: 50,
                     ),
                   ),
                 ),

@@ -8,12 +8,19 @@ import 'package:provider/provider.dart';
 import 'package:slitherlink_project/l10n/app_localizations.dart';
 
 import '../MakePuzzle/PuzzleCache.dart';
+import '../MakePuzzle/clue_store.dart';
+import '../MakePuzzle/unique_clues.dart';
 import '../MakePuzzle/ReadSquare.dart';
 import '../MakePuzzle/SlitherlinkGenerator.dart';
 import '../ThemeColor.dart';
 import '../User/UserInfo.dart';
 import '../provider/SquareProvider.dart';
 import '../widgets/GameUI.dart';
+import 'package:slitherlink_project/dev_log.dart';
+
+/// 퍼즐 생성 직후 자동풀기 검증(안 풀리면 재생성)을 켤지 여부.
+/// 사용자 요청으로 비활성화됨 — true 로 바꾸면 다시 매 생성마다 검증한다.
+bool _verifyOnGenerate = false;
 
 class GameSceneSquare extends StatefulWidget {
   //to access to parameter with Navigator push, variable should be final
@@ -23,8 +30,8 @@ class GameSceneSquare extends StatefulWidget {
   final bool forceNewPuzzle;
 
   const GameSceneSquare({
-    Key? key, required this.isContinue, required this.loadKey, this.testMode = false, this.forceNewPuzzle = false,
-  }) : super(key: key);
+    super.key, required this.isContinue, required this.loadKey, this.testMode = false, this.forceNewPuzzle = false,
+  });
 
   @override
   GameStateSquare createState() => GameStateSquare();
@@ -47,7 +54,6 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
   //provider for using setState in other class
   late SquareProvider _provider;
   late ReadSquare readSquare;
-  Timer? _shutdownTimer;
 
   GameStateSquare({this.isContinue = false, this.loadKey = ""});
 
@@ -88,20 +94,12 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     appbarMode = UserInfo.getAppbarMode();
     _focusNode.requestFocus();
 
-    //print("GameSceneStateSquareProvider is start, isContinue : ${widget.isContinue}");
+    //devLog("GameSceneStateSquareProvider is start, isContinue : ${widget.isContinue}");
     super.initState();
     _provider = SquareProvider(isContinue: isContinue, context: context, gameStateSquare: this, loadKey: widget.loadKey);
     readSquare = ReadSquare(squareProvider: _provider, context: context);
     loadPuzzle();
 
-    _shutdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      //print("_provider.shutdown : ${_provider.shutdown}, mounted : $mounted, canPop : ${Navigator.canPop(context)}");
-      if (_provider.shutdown && mounted && Navigator.canPop(context)) {
-        setState(() {
-          Navigator.of(context).pop();
-        });
-      }
-    });
 
     _transformationController = TransformationController();
     _transformationController.addListener(_syncZoomFromController);
@@ -129,9 +127,9 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     final cx = size.width / 2;
     final cy = size.height / 2;
     final updated = Matrix4.identity()
-      ..translate(cx, cy)
-      ..scale(factor)
-      ..translate(-cx, -cy)
+      ..translateByDouble(cx, cy, 0, 1)
+      ..scaleByDouble(factor, factor, factor, 1)
+      ..translateByDouble(-cx, -cy, 0, 1)
       ..multiply(old);
     _suppressZoomSync = true;
     _transformationController.value = updated;
@@ -139,10 +137,29 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     setState(() => _zoomSlider = newScale);
   }
 
+  /// Pan (without zoom) so that [p] — given in InteractiveViewer-child
+  /// coordinates — sits at the centre of the available body area. Used by
+  /// the hint button so the freshly-flashed line is on-screen.
+  void panToCanvasPoint(Offset p) {
+    if (!mounted) return;
+    final size = MediaQuery.of(context).size;
+    final ah = size.height - kToolbarHeight - 56;
+    final old = _transformationController.value.clone();
+    final s = old.getMaxScaleOnAxis();
+    if (s == 0) return;
+    final tx = size.width / 2 - s * p.dx;
+    final ty = ah / 2 - s * p.dy;
+    final m = Matrix4.identity()
+      ..translateByDouble(tx, ty, 0, 1)
+      ..scaleByDouble(s, s, s, 1);
+    _suppressZoomSync = true;
+    _transformationController.value = m;
+    _suppressZoomSync = false;
+  }
+
   @override
   void dispose() {
     // 타이머 취소
-    _shutdownTimer?.cancel();
     _transformationController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -152,6 +169,12 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     isComplete = false;
     List<String> tokens = widget.loadKey.split("_");
     bool isGenerate = tokens.length >= 3 && tokens[1] == "generate";
+    final String diff = tokens.length >= 4 ? tokens[3] : "normal";
+    final double ratio = Difficulty.fromName(diff).hintRatio;
+
+    // 이번 판에 보여 줄 단서 배치 (숨김 -1). null 이면 예전 방식으로 가린다
+    // (정답 하나짜리 생성 이전의 이어하기 저장본, 테스트 퍼즐 등).
+    List<List<int>>? clue;
 
     //load test answer
     if(widget.testMode && tokens.length > 3 && tokens[3].compareTo("test") == 0) {
@@ -163,11 +186,19 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     else if(widget.isContinue) {
       answer = await readSquare.loadPuzzle(widget.loadKey);
       submit = await readSquare.loadPuzzle("${widget.loadKey}_continue");
+      clue = await ClueStore.load(widget.loadKey);
     }
     else if (isGenerate) {
       List<String> sizeParts = tokens[2].split("x");
       int genRows = int.parse(sizeParts[0]);
       int genCols = int.parse(sizeParts[1]);
+
+      if (mounted) {
+        setState(() {
+          _isGenerating = true;
+          _generationStatus = '0%';
+        });
+      }
 
       // Try cache first for instant loading (skip cache if forceNewPuzzle)
       List<List<int>>? cached;
@@ -176,32 +207,36 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       }
 
       if (cached != null) {
-        answer = cached;
-      } else {
-        // No cache or forced new - generate with progress UI
-        if (mounted) setState(() {
-          _isGenerating = true;
-          _generationStatus = '0%';
+        if (mounted) setState(() => _generationStatus = '30%');
+        // 캐시는 정답 고리만 들고 있으므로 단서 배치는 여기서 만든다.
+        clue = await compute(_carveSquareIsolate, {
+          'answer': cached,
+          'ratio': ratio,
         });
+        if (clue != null) answer = cached;
+      }
 
+      if (clue == null) {
         if (mounted) setState(() => _generationStatus = '20%');
-
         // Run heavy generation in a separate isolate
-        answer = await compute(_generatePuzzleIsolate, {
+        final gen = await compute(_generateUniqueIsolate, {
           'rows': genRows,
           'cols': genCols,
-          'difficulty': tokens.length >= 4 ? tokens[3] : "normal",
+          'ratio': ratio,
         });
-
-        if (mounted) setState(() => _generationStatus = '90%');
+        answer = gen.answer;
+        clue = gen.clue;
       }
+
+      if (mounted) setState(() => _generationStatus = '90%');
 
       submit = List.generate(answer.length, (row) =>
           List.filled(answer[row].length, 0),
       );
 
-      // 생성된 퍼즐 정답을 저장 (이어하기 시 복원용)
+      // 생성된 퍼즐 정답과 단서 배치를 저장 (이어하기 시 복원용)
       await readSquare.saveAnswer(widget.loadKey, answer);
+      await ClueStore.save(widget.loadKey, clue);
       // 중복 방지를 위해 해시를 seen 집합에 등록
       await PuzzleCache.instance.markPuzzleSeen(answer);
     }
@@ -210,6 +245,15 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       submit = List.generate(answer.length, (row) =>
           List.filled(answer[row].length, 0),
       );
+      // 미리 만든 퍼즐(정답 고정)도 정답 하나짜리 단서 배치를 만든다. 이 고리로는
+      // 안 되면 예전 방식으로 가린다.
+      if (answer.isNotEmpty) {
+        clue = await compute(_carveSquareIsolate, {
+          'answer': answer,
+          'ratio': ratio,
+        });
+      }
+      await ClueStore.save(widget.loadKey, clue);
     }
 
     if (!mounted) return;
@@ -228,15 +272,63 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       }
     }
     _debugPuzzleInfo = 'Hash: $puzzleHash | Edges: $activeEdges | Force: ${widget.forceNewPuzzle}';
-    // ignore: avoid_print
-    print('PUZZLE DEBUG: $_debugPuzzleInfo | Key: ${widget.loadKey}');
+    if (kDebugMode) {
+      devLog('PUZZLE DEBUG: $_debugPuzzleInfo | Key: ${widget.loadKey}');
+    }
 
     _provider.setAnswer(answer);
     _provider.setSubmit(submit);
+    _provider.setDifficulty(diff);
+    _provider.setClue(clue);
     _provider.init();
     _provider.setGameField(this);
 
-    if (_isGenerating && mounted) {
+    // 백그라운드 검증: 생성된 퍼즐이 자동풀기(추측+백트래킹 완전탐색)로 실제
+    // 풀리는지 확인하고, 안 풀리면 풀리는 퍼즐이 나올 때까지 재생성한다.
+    // 완전탐색 솔버라 정상 보드는 거의 항상 첫 시도에 통과한다.
+    if (_verifyOnGenerate && isGenerate) {
+      final List<String> sp = tokens[2].split("x");
+      final int gRows = int.parse(sp[0]);
+      final int gCols = int.parse(sp[1]);
+      int attempts = 0;
+      const int maxAttempts = 25;
+      bool regenerated = false;
+      while (mounted && attempts < maxAttempts) {
+        attempts++;
+        if (mounted) {
+          setState(() {
+            _isGenerating = true;
+            _generationStatus = '검증 중';
+          });
+        }
+        // "검증 중" 오버레이가 먼저 그려지도록 한 프레임 양보.
+        await Future.delayed(const Duration(milliseconds: 16));
+        if (await _provider.canAutoSolve()) break;
+        regenerated = true;
+        if (mounted) setState(() => _generationStatus = '재생성 중');
+        final gen = await compute(_generateUniqueIsolate, {
+          'rows': gRows,
+          'cols': gCols,
+          'ratio': ratio,
+        });
+        answer = gen.answer;
+        clue = gen.clue;
+        submit = List.generate(
+            answer.length, (row) => List.filled(answer[row].length, 0));
+        _provider.setAnswer(answer);
+        _provider.setSubmit(submit);
+        _provider.setDifficulty(diff);
+        _provider.setClue(clue);
+        _provider.init();
+      }
+      if (regenerated) {
+        await readSquare.saveAnswer(widget.loadKey, answer);
+        await ClueStore.save(widget.loadKey, clue);
+        await PuzzleCache.instance.markPuzzleSeen(answer);
+      }
+    }
+
+    if (mounted) {
       setState(() {
         _generationStatus = '100%';
         _isGenerating = false;
@@ -249,27 +341,30 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     });
   }
 
-  /// Top-level function for compute() isolate
-  static List<List<int>> _generatePuzzleIsolate(Map<String, dynamic> params) {
-    int rows = params['rows'];
-    int cols = params['cols'];
-    String diffStr = params['difficulty'];
-
-    Difficulty difficulty;
-    switch (diffStr) {
-      case "easy":
-        difficulty = Difficulty.easy;
-        break;
-      case "hard":
-        difficulty = Difficulty.hard;
-        break;
-      default:
-        difficulty = Difficulty.normal;
+  /// compute() 진입점: 새 고리를 만들고 정답이 하나뿐인 단서 배치를 붙인다.
+  /// 단서를 전부 보여도 논리로 안 풀리는 고리는 버리고 다시 만든다.
+  static ({List<List<int>> answer, List<List<int>>? clue}) _generateUniqueIsolate(
+      Map<String, dynamic> params) {
+    final int rows = params['rows'];
+    final int cols = params['cols'];
+    final double ratio = params['ratio'];
+    List<List<int>> answer = const [];
+    for (int attempt = 0; attempt < 30; attempt++) {
+      answer = SlitherlinkGenerator(rows, cols).generateSolution().toEdgeFormat();
+      final clue = carveSquareClues(answer, ratio, budget: kClueCarveBudget);
+      if (clue != null) return (answer: answer, clue: clue);
     }
+    // 거의 일어나지 않지만, 끝내 못 만들면 예전 방식으로 가린다.
+    return (answer: answer, clue: null);
+  }
 
-    final generator = SlitherlinkGenerator(rows, cols);
-    final puzzle = generator.generateSolution();
-    return puzzle.toEdgeFormat();
+  /// compute() 진입점: 주어진 정답(캐시·미리 만든 퍼즐)에 단서 배치를 만든다.
+  static List<List<int>>? _carveSquareIsolate(Map<String, dynamic> params) {
+    return carveSquareClues(
+      (params['answer'] as List).map((r) => (r as List).cast<int>()).toList(),
+      params['ratio'] as double,
+      budget: kClueCarveBudget,
+    );
   }
 
   void _fitPuzzleToScreen() {
@@ -313,8 +408,8 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     if (dy < 0) dy = 0;
 
     final matrix = Matrix4.identity()
-      ..translate(dx, dy)
-      ..scale(fitScale);
+      ..translateByDouble(dx, dy, 0, 1)
+      ..scaleByDouble(fitScale, fitScale, fitScale, 1);
     _transformationController.value = matrix;
   }
 
@@ -335,7 +430,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     if (state == AppLifecycleState.paused) {
       // 앱이 백그라운드로 전환될 때 실행할 메소드 호출
       ui.pauseGame();
-      //print("앱이 백그라운드로 이동했습니다.");
+      //devLog("앱이 백그라운드로 이동했습니다.");
     }
   }
 
@@ -346,8 +441,15 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       ui = uiNullable!;
     }
 
-    return WillPopScope(
-      onWillPop: _onWillPop,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) async {
+        if (didPop) return;
+        final bool shouldPop = await _onWillPop();
+        if (shouldPop && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
       child: ChangeNotifierProvider( // ChangeNotifierProvider 사용
         create: (context) => _provider, //ChangeNotifier class
         child: Consumer<SquareProvider>(
@@ -358,13 +460,13 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
 
             return Scaffold(
               appBar: !showAppbar ? null : ui.getGameAppBar(context, settingColor["appBar"]!, settingColor["appIcon"]!),
-              body: RawKeyboardListener(
+              body: KeyboardListener(
                 focusNode: _focusNode,
-                onKey: (RawKeyEvent event) {
+                onKeyEvent: (KeyEvent event) {
                   if(!useKeyInput) {
                     return;
                   }
-                  if (event is RawKeyDownEvent) {
+                  if (event is KeyDownEvent) {
                     //apply answer to field
                     if (event.logicalKey == LogicalKeyboardKey.keyA) {
                       setState(() {
@@ -421,7 +523,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
                                       'Generating puzzle...',
                                       style: TextStyle(
                                         fontSize: 14,
-                                        color: (settingColor["number"] ?? Colors.white).withOpacity(0.6),
+                                        color: (settingColor["number"] ?? Colors.white).withValues(alpha: 0.6),
                                       ),
                                     ),
                                   ],
@@ -446,10 +548,10 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
                                       SizedBox(
                                         width: screenSize.width,
                                         height: screenSize.height,
-                                        child: Row(
+                                        child: const Row(
                                           mainAxisAlignment: MainAxisAlignment.center,
                                           crossAxisAlignment: CrossAxisAlignment.center,
-                                          children: const [CircularProgressIndicator()],
+                                          children: [CircularProgressIndicator()],
                                         ),
                                       ),
                                 ],
@@ -458,7 +560,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
                           ),
                         ),
                         // Debug: puzzle hash overlay
-                        if (_debugPuzzleInfo.isNotEmpty)
+                        if (kDebugMode && _debugPuzzleInfo.isNotEmpty)
                           Positioned(
                             top: 10,
                             left: 10,
@@ -536,6 +638,13 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
                               child: const Icon(Icons.upload_rounded),
                             ),
                           ),
+                        if (_provider.showSolverBanner)
+                          Positioned(
+                            top: 12,
+                            left: 12,
+                            right: 12,
+                            child: _buildSolverBanner(context, _provider),
+                          ),
                       ],
                     )
                   ),
@@ -588,7 +697,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
       inScreen = [inScreen[1] - 3, inScreen[0] - 5];
       displayType = DisplayType.bigPortrait;
     }
-    print("inScreen : $inScreen, $displayType");
+    devLog("inScreen : $inScreen, $displayType");
 
     int row = int.parse(item[0].toString());
     int col = int.parse(item[1].toString());
@@ -601,7 +710,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
     }
     else if(col > hintCount[0] - inScreen[0] / 2) {
       xPos = -(hintCount[1] - inScreen[1]) * boxSize;
-      print("in xPos");
+      devLog("in xPos");
     }
     else {
       xPos = -col * boxSize;
@@ -622,11 +731,67 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
      */
   }
 
+  /// Auto-solver 의 상태 배너.
+  /// - 솔버 실행 중: spinner + 현재 status + "Stop" 버튼 (cancelSolver)
+  /// - 솔버 종료 (done 외): 최종 status 텍스트 + "OK" 버튼 (dismissSolverNotice).
+  ///   사용자가 OK 누르기 전까지 유지돼 "솔버가 풀지 못해 보드를 복원했다" 를
+  ///   알린다. 보드는 이미 pre-solver 시점으로 롤백된 상태.
+  Widget _buildSolverBanner(BuildContext context, SquareProvider provider) {
+    final l10n = AppLocalizations.of(context);
+    final bool isRunning = provider.isSolverRunning;
+    final String statusKey = provider.solverStatus.isEmpty
+        ? 'solver_running'
+        : provider.solverStatus;
+    final String statusText = l10n?.translate(statusKey) ?? statusKey;
+    return Material(
+      color: Colors.black.withValues(alpha: 0.72),
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            if (isRunning) ...[
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Text(
+                statusText,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton(
+              onPressed: isRunning
+                  ? provider.cancelSolver
+                  : provider.dismissSolverNotice,
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              child: Text(isRunning
+                  ? (l10n?.translate('solver_cancel') ?? 'Stop')
+                  : (l10n?.translate('solver_ok') ?? 'OK')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   ///move to position in "InteractiveViewer"
   Future<void> moveTo(List<double> pos, double scale) async {
     final matrix4 = Matrix4.identity()
-      //..translate(-screenSize.width / 2, -screenSize.height / 2)
-      ..scale(1);
+      //..translateByDouble(-screenSize.width / 2, -screenSize.height / 2, 0, 1)
+      ..scaleByDouble(1, 1, 1, 1);
     _transformationController.value = matrix4;
   }
 }

@@ -152,6 +152,18 @@ Set<String> continuePuzzle = {};  // 진행 중인 퍼즐 키 목록
 
 ---
 
+### Ads (lib/ads/)
+힌트 버튼의 보상형 광고(AdMob, `google_mobile_ads`). 자세한 내용은 [docs/ADS.md](docs/ADS.md).
+
+| 파일 | 역할 |
+|------|------|
+| `ad_config.dart` | 앱 ID·광고 단위 ID (현재 Google 테스트 ID) |
+| `hint_ad_service.dart` | 광고 미리 불러오기·표시, 힌트를 보여 줄지 판단 (Android/iOS 만, 실패 시 힌트 허용, 보상 없이 닫으면 거부) |
+
+각 게임 화면(`GameUI`, `GameSceneTriangle/Hexagon/Trihex`)이 `showHint` 직전에 `HintAdService.instance.showRewardedForHint()` 를 부른다.
+
+---
+
 ### ThemeColor (lib/ThemeColor.dart)
 - `lineColorList`: 15가지 선 색상 정의
 - `themeColorList`: 8가지 UI 테마 색상 세트 (배경, 텍스트, 버튼 등)

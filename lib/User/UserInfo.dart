@@ -5,15 +5,20 @@ if (dart.library.html) '../Platform/ExtractDataWeb.dart'; // 조건부 import
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
+
+import 'AccountFlow.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 class UserInfo {
-  static bool isDebug = true;
+  // 디버그 전용 기능은 빌드 모드를 따른다 (릴리스 빌드에서는 항상 꺼짐)
+  static bool isDebug = kDebugMode;
   static Map<String, bool> debugMode = {
     "Answer_showCycle" : false,
-    "use_KeyInput" : true,
+    "use_KeyInput" : kDebugMode,
     "enable_extract" : false,
-    "debug_snackBar" : true,
-    "loadTestAnswer" : true,      //class Answer - getTestSquare()
+    "debug_snackBar" : kDebugMode,
+    "loadTestAnswer" : kDebugMode,      //class Answer - getTestSquare()
     "howToPlay_followSteps" : true,
     "print_isUpdating" : false,
     "print_methodName" : false,
@@ -35,7 +40,8 @@ class UserInfo {
     "button_alignment" : "right"
   };
   static List<String> language = ["english", "korean"];
-  static bool updateContinueWidget = false;
+  /// 이어하기 목록이 바뀔 때마다 값이 증가한다 (메인 화면이 구독해 갱신)
+  static final ValueNotifier<int> continueChanged = ValueNotifier<int>(0);
 
   ///load data from firestore
   static Future<void> init() async {
@@ -44,30 +50,67 @@ class UserInfo {
 
     if(user != null) {
       authState = true;
-      // Fetch the document for the current user
-      DocumentSnapshot snapshot = await db.collection("users").doc(user.email).get();
+      // Fetch the document for the current user.
+      // 오프라인/권한 오류/응답 지연으로 실패해도 앱 시작(Splash)이 막히면 안 되므로
+      // 예외를 삼키고 현재 메모리 값으로 계속 진행한다. (완료 횟수는
+      // incrementCompleted 가 서버 측 increment 로 기록하므로 덮어쓰지 않는다)
+      DocumentSnapshot? snapshot;
+      try {
+        snapshot = await db.collection("users").doc(user.email).get()
+            .timeout(const Duration(seconds: 8));
+      } catch (e) {
+        devLog('UserInfo.init remote load failed: $e');
+      }
 
-      // Check if the document exists
-      if (snapshot.exists) {
-        Map<String, dynamic>? data = snapshot.data() as Map<String, dynamic>?;
-        if (data != null && data.containsKey('progress')) {
-          Map<String, dynamic> instProgress = data['progress'];
-          int squareSmall = instProgress['square_small'] ?? 0;
-          int triangleSmall = instProgress['triangle_small'] ?? 0;
-          progress["square_small"] = squareSmall;
-          progress["triangle_small"] = triangleSmall;
+      if (snapshot == null) {
+        // 원격 로드 실패: 기존 값 유지
+      } else {
+        Map<String, dynamic>? data =
+            snapshot.exists ? snapshot.data() as Map<String, dynamic>? : null;
+        if (data != null && data['progress'] is Map) {
+          Map<String, dynamic> instProgress = Map<String, dynamic>.from(data['progress']);
+          progress["square_small"] = (instProgress['square_small'] as num?)?.toInt() ?? 0;
+          progress["triangle_small"] = (instProgress['triangle_small'] as num?)?.toInt() ?? 0;
         } else {
           progress = {"square_small": 0, "triangle_small": 0};
         }
-        if (data != null && data.containsKey('completed') && data['completed'] is Map) {
+        Map<String, int> remoteCompleted = {};
+        if (data != null && data['completed'] is Map) {
           Map<String, dynamic> instCompleted = Map<String, dynamic>.from(data['completed']);
-          completed = instCompleted.map((k, v) => MapEntry(k, (v as num).toInt()));
-        } else {
-          completed = {};
+          remoteCompleted = instCompleted.map((k, v) => MapEntry(k, (v as num).toInt()));
         }
-      } else {
-        progress = {"square_small": 0, "triangle_small": 0};
-        completed = {};
+
+        // 가입은 됐는데 문서 생성이 실패했던 계정 복구: 문서가 없으면 만들고,
+        // 계정으로 옮기지 못한 로컬 완료 이력이 남아 있으면 함께 반영한다.
+        final plan = planUserDocSync(
+          exists: snapshot.exists,
+          remoteCompleted: remoteCompleted,
+          pendingLocal: await _readLocalCompleted(),
+          fromCache: snapshot.metadata.isFromCache,
+        );
+        completed = plan.completed;
+        // 캐시에서 온 "문서 없음" 은 믿지 않는다 (서버 문서를 덮어쓸 수 있음)
+        final bool canCreate = !snapshot.metadata.isFromCache;
+        if (plan.needsWrite && (!plan.createDoc || canCreate)) {
+          try {
+            final ref = db.collection("users").doc(user.email);
+            if (plan.createDoc) {
+              await ref.set(buildUserDoc(user.email, plan.completed))
+                  .timeout(const Duration(seconds: 8));
+            } else {
+              await ref.set({
+                "completed": {
+                  for (final e in plan.increments.entries)
+                    e.key: FieldValue.increment(e.value),
+                },
+              }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
+            }
+            await clearLocalCompleted();
+          } catch (e) {
+            // 실패하면 로컬 이력을 남겨 두고 다음 실행 때 다시 시도한다
+            devLog('UserInfo.init user doc sync failed: $e');
+          }
+        }
       }
     } else {
       // 로그아웃 상태: 로컬에서만 완료 이력 로드
@@ -98,12 +141,11 @@ class UserInfo {
   }
 
   static void clearPuzzle(String key) {
-    // ignore: avoid_print
-    print("in clearPuzzle : $key");
+    devLog("in clearPuzzle : $key");
     continuePuzzle.remove(key);
     continuePuzzleDate.remove(key);
     saveContinuePuzzle();
-    updateContinueWidget = true;
+    continueChanged.value++;
   }
 
   /// save at start in EnterScene.dart & pop at GameSceneStateSquare.dart when complete
@@ -123,7 +165,22 @@ class UserInfo {
       category = "${token[0]}_${token[1]}"; // e.g. "square_small"
     }
     completed[category] = (completed[category] ?? 0) + 1;
-    saveCompleted();
+
+    final User? user = authState ? FirebaseAuth.instance.currentUser : null;
+    if (user != null) {
+      // 로그인 상태: 메모리 값 전체를 덮어쓰지 않고 해당 항목만 서버에서 +1.
+      // 시작 시 원격 로드에 실패해 메모리 값이 0 부터 시작했더라도 서버에
+      // 쌓여 있던 완료 횟수를 잃지 않는다.
+      FirebaseFirestore.instance
+          .collection("users")
+          .doc(user.email)
+          .set({"completed": {category: FieldValue.increment(1)}}, SetOptions(merge: true))
+          .catchError((e) {
+        devLog('incrementCompleted remote failed: $e');
+      });
+    } else {
+      saveCompleted();
+    }
   }
 
   static Future<void> saveCompleted() async {
@@ -137,8 +194,7 @@ class UserInfo {
               .doc(user.email)
               .set({"completed": completed}, SetOptions(merge: true));
         } catch (e) {
-          // ignore: avoid_print
-          print('saveCompleted remote failed: $e');
+          devLog('saveCompleted remote failed: $e');
         }
       }
     } else {
@@ -148,12 +204,18 @@ class UserInfo {
   }
 
   static Future<void> loadCompleted() async {
-    String? data = await ExtractData().getDataFromLocal("completed");
-    if (data != null) {
-      Map<String, dynamic> map = jsonDecode(data);
-      completed = map.map((k, v) => MapEntry(k, (v as num).toInt()));
-    } else {
-      completed = {};
+    completed = await _readLocalCompleted() ?? {};
+  }
+
+  /// 로컬에 저장된 완료 이력. 없거나 읽을 수 없으면 null.
+  static Future<Map<String, int>?> _readLocalCompleted() async {
+    try {
+      final data = await ExtractData().getDataFromLocal("completed");
+      if (data == null) return null;
+      Map<String, dynamic> map = jsonDecode(data.toString());
+      return map.map((k, v) => MapEntry(k, (v as num).toInt()));
+    } catch (_) {
+      return null;
     }
   }
 
@@ -240,10 +302,13 @@ class UserInfo {
 
     if (settingJson != null) {
       Map<String, dynamic> loadedSettings = jsonDecode(settingJson);
-      setting = loadedSettings.map((key, value) => MapEntry(key, value.toString()));
+      // 기본값 위에 덮어쓴다: 예전 저장본에 없는 키가 있어도 getter 가 깨지지 않는다.
+      setting = <String, String>{
+        ...setting,
+        ...loadedSettings.map((key, value) => MapEntry(key, value.toString())),
+      };
     }
-    // ignore: avoid_print
-    print("setting : $setting");
+    devLog("setting : $setting");
   }
 
   static String getLanguage() {

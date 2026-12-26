@@ -7,6 +7,7 @@ import '../Platform/ExtractData.dart'
 if (dart.library.html) '../Platform/ExtractDataWeb.dart'; // 조건부 import
 import '../Answer/Answer.dart';
 import 'SlitherlinkGenerator.dart';
+import 'package:slitherlink_project/dev_log.dart';
 
 //handle data with SharedPreferences | local storage (NOT ACCESS to GameSceneStateSquare class)
 class ReadPuzzleData {
@@ -76,8 +77,7 @@ class ReadPuzzleData {
 
   void printData(List<List<int>> intData) {
     for(int i = 0 ; i < intData.length ; i++) {
-      // ignore: avoid_print
-      print("${intData[i]}, ");
+      devLog("${intData[i]}, ");
     }
   }
 }

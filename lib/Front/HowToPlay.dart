@@ -14,8 +14,8 @@ import '../provider/SquareProvider.dart';
 
 class HowToPlay extends StatefulWidget {
   const HowToPlay({
-    Key? key
-  }) : super(key: key);
+    super.key
+  });
 
   @override
   HowToPlayState createState() => HowToPlayState();
@@ -93,10 +93,10 @@ class HowToPlayState extends State<HowToPlay> {
 
   @override
   Widget build(BuildContext context) {
-    return RawKeyboardListener(
+    return KeyboardListener(
       focusNode: _focusNode,
-      onKey: (event) {
-        if(event is RawKeyDownEvent) {
+      onKeyEvent: (event) {
+        if(event is KeyDownEvent) {
           if(UserInfo.debugMode["use_KeyInput"]!) {
             if(event.logicalKey == LogicalKeyboardKey.keyW) {
               _provider.printSubmit();
@@ -112,7 +112,6 @@ class HowToPlayState extends State<HowToPlay> {
               screenSize = MediaQuery.of(context).size;
 
               final palette = ThemeColor().getPalette();
-              final isDark = ThemeColor().isDark();
 
               return Scaffold(
                 backgroundColor: palette['background'],
@@ -304,14 +303,14 @@ class HowToPlayState extends State<HowToPlay> {
       if(lineColor == 0) {
         lineColor = _provider.getLineColorBox(row, col, pos);
       }
-      _provider.findBlockEnableDisable(row, col, pos, enable: true, isMax: true);
+      _provider.applyConstraints();
     }
   }
 
   ///updateSquareBox()에서 콜백으로 등록하여 잘못된 라인 클릭 시 롤백
   Future<void> rollback(int row, int col, String pos, int color) async {
     _provider.setLineColorBox(row, col, pos, color);
-    _provider.findBlockEnableDisable(row, col, pos, enable: true, isMax: true);
+    _provider.applyConstraints();
   }
 
   void showStep0() {
@@ -328,7 +327,7 @@ class HowToPlayState extends State<HowToPlay> {
       case -3:
         _provider.setLineColorBox(1, 1, "down", isOn ? -3 : 0);
         break;
-    }
+      }
     switch(_provider.getLineColorBox(0, 1, "down")) {
       case 0:
       case -3:
