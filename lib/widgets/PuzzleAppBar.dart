@@ -1,4 +1,5 @@
 // ignore_for_file: file_names
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
@@ -15,6 +16,10 @@ import '../l10n/app_localizations.dart';
 /// popup text and enabled flags refresh on the next rebuild.
 class PuzzleAppBar {
   static const List<String> colorNames = ["Red", "Green", "Blue"];
+
+  /// 자동 풀이(답 전체 표시)는 개발용이다. 디버그 빌드에서만 메뉴에 보이고 동작한다.
+  /// 출시(릴리스)·프로파일 빌드에서는 메뉴에 없다. 테스트에서만 바꾼다.
+  static bool autoSolveEnabled = kDebugMode;
 
   static int _colorIdx(String color) {
     switch (color) {
@@ -111,7 +116,7 @@ class PuzzleAppBar {
                   onHint();
                   break;
                 case "auto_solve":
-                  onAutoSolve?.call();
+                  if (autoSolveEnabled) onAutoSolve?.call();
                   break;
               }
             },
@@ -128,7 +133,7 @@ class PuzzleAppBar {
                 value: 'menu hint',
                 child: Text(appLocalizations.translate('hint')),
               ),
-              if (onAutoSolve != null)
+              if (onAutoSolve != null && autoSolveEnabled)
                 PopupMenuItem<String>(
                   value: 'menu auto_solve',
                   child: Row(

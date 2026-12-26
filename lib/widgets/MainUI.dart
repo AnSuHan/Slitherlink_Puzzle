@@ -16,6 +16,7 @@ import '../ThemeColor.dart';
 import '../User/Authentication.dart';
 import '../User/UserInfo.dart';
 import '../l10n/app_localizations.dart';
+import 'existing_game_dialog.dart';
 
 //use "onUpdate();" for update UI
 //`underline with list` means words of localization (only use for showing)
@@ -318,8 +319,8 @@ class MainUI {
                                             errType == 0 ? "" :
                                             errType == 11 ? appLocalizations.translate('errMsg_Sign04') :
                                             errType == 10 ? appLocalizations.translate('errMsg_Sign01') :
-                                            errType == 13 ? (auth.lastErrorMessage.isNotEmpty ? auth.lastErrorMessage : appLocalizations.translate('errMsg_Sign02')) :
-                                            errType == 400 ? (auth.lastErrorMessage.isNotEmpty ? auth.lastErrorMessage : appLocalizations.translate('errMsg_Sign03')) :
+                                            errType == 13 ? (auth.lastErrorKey.isNotEmpty ? auth.errorText(appLocalizations) : appLocalizations.translate('errMsg_Sign02')) :
+                                            errType == 400 ? (auth.lastErrorKey.isNotEmpty ? auth.errorText(appLocalizations) : appLocalizations.translate('errMsg_Sign03')) :
                                             errType == 1 ? appLocalizations.translate('errMsg_Sign05') :
                                             errType == 14 ? appLocalizations.translate('errMsg_Sign06') :
                                             "",
@@ -466,12 +467,12 @@ class MainUI {
                                                                   Icon(Icons.mark_email_unread_rounded, size: 56, color: palette['primary']),
                                                                   const SizedBox(height: 16),
                                                                   Text(
-                                                                    '비밀번호 재설정',
+                                                                    appLocalizations.translate('reset_dialog_title'),
                                                                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: dark ? Colors.white : Colors.black87),
                                                                   ),
                                                                   const SizedBox(height: 12),
                                                                   Text(
-                                                                    '${emailInput.text}\n\n위 주소로 비밀번호 재설정 링크를 보냅니다.\n메일의 링크를 눌러 새 비밀번호를 설정하세요.',
+                                                                    '${emailInput.text}\n\n${appLocalizations.translate('reset_dialog_body')}',
                                                                     textAlign: TextAlign.center,
                                                                     style: TextStyle(fontSize: 14, color: dark ? Colors.white70 : Colors.black54),
                                                                   ),
@@ -481,14 +482,14 @@ class MainUI {
                                                                       Expanded(
                                                                         child: OutlinedButton(
                                                                           onPressed: () => Navigator.of(ctx).pop(false),
-                                                                          child: const Text('취소'),
+                                                                          child: Text(appLocalizations.translate('btn_cancel')),
                                                                         ),
                                                                       ),
                                                                       const SizedBox(width: 12),
                                                                       Expanded(
                                                                         child: ElevatedButton(
                                                                           onPressed: () => Navigator.of(ctx).pop(true),
-                                                                          child: const Text('전송'),
+                                                                          child: Text(appLocalizations.translate('btn_send')),
                                                                         ),
                                                                       ),
                                                                     ],
@@ -508,7 +509,7 @@ class MainUI {
                                                       setState(() {});
                                                       onUpdate();
                                                       if(errType == 1) {
-                                                        popupMsg = '비밀번호 재설정 메일을 보냈습니다.\n메일함을 확인해주세요.';
+                                                        popupMsg = appLocalizations.translate('reset_sent');
                                                         // ignore: use_build_context_synchronously
                                                         Navigator.of(context).pop();
                                                       }
@@ -687,7 +688,7 @@ class MainUI {
                                             ),
                                             const SizedBox(height: 12),
                                             Text(
-                                              '계정과 모든 데이터가 영구적으로 삭제됩니다.\n정말 탈퇴하시겠습니까?',
+                                              appLocalizations.translate('withdraw_confirm_body'),
                                               textAlign: TextAlign.center,
                                               style: TextStyle(
                                                 fontSize: 14,
@@ -700,7 +701,7 @@ class MainUI {
                                                 Expanded(
                                                   child: OutlinedButton(
                                                     onPressed: () => Navigator.of(confirmCtx).pop(false),
-                                                    child: const Text('취소'),
+                                                    child: Text(appLocalizations.translate('btn_cancel')),
                                                   ),
                                                 ),
                                                 const SizedBox(width: 12),
@@ -711,7 +712,7 @@ class MainUI {
                                                       foregroundColor: Colors.white,
                                                     ),
                                                     onPressed: () => Navigator.of(confirmCtx).pop(true),
-                                                    child: const Text('탈퇴'),
+                                                    child: Text(appLocalizations.translate('withdraw_confirm_btn')),
                                                   ),
                                                 ),
                                               ],
@@ -735,9 +736,9 @@ class MainUI {
                                 } else {
                                   // 실패 시 사용자에게 원인 알림
                                   // ignore: use_build_context_synchronously
-                                  auth.popup(context, auth.lastErrorMessage.isNotEmpty
-                                      ? auth.lastErrorMessage
-                                      : '탈퇴에 실패했습니다.');
+                                  auth.popup(context, auth.lastErrorKey.isNotEmpty
+                                      ? auth.errorText(appLocalizations)
+                                      : appLocalizations.translate('withdraw_failed'));
                                 }
                               },
                               child: Text(appLocalizations.translate('withdraw')),
@@ -1425,13 +1426,27 @@ class MainUI {
   }
 
   /// Start game action for new UI
-  void startGame(BuildContext context) {
-    progressKey = "${selectedType[0]}_generate_${generateRows}x${generateCols}_$selectedDifficulty";
+  Future<void> startGame(BuildContext context) async {
+    final key = "${selectedType[0]}_generate_${generateRows}x${generateCols}_$selectedDifficulty";
 
-    // 새 게임은 항상 새 퍼즐을 생성한다. 같은 키의 이전 진행분이 남아 있다면 정리.
-    if (UserInfo.continuePuzzle.contains(progressKey)) {
-      UserInfo.clearPuzzle(progressKey);
+    // 같은 모양·크기·난이도의 게임이 진행 중이면 한 키에 저장되므로 새 게임이 덮어쓴다.
+    // 먼저 묻는다: 이어서 하기 / 새로 시작(이전 판 삭제) / 취소.
+    if (UserInfo.continuePuzzle.contains(key)) {
+      final choice = await askExistingGame(
+        context,
+        appLocalizations,
+        isDark: ThemeColor().isDark(),
+        primary: ThemeColor().getPalette()['primary'],
+      );
+      if (choice == null || !context.mounted) return;
+      progressKey = key;
+      if (choice == ExistingGameChoice.resume) {
+        changeScene(context, key, isContinue: true);
+        return;
+      }
+      UserInfo.clearPuzzle(key);
     }
+    progressKey = key;
 
     UserInfo.continuePuzzle.add(progressKey);
     UserInfo.continuePuzzleDate[progressKey] = DateTime.now().toIso8601String().substring(0, 10);
