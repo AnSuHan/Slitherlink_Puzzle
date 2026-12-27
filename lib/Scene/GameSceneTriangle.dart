@@ -579,7 +579,7 @@ class GameStateTriangle extends State<GameSceneTriangle> with WidgetsBindingObse
                           ),
                         ),
                   ),
-                  if (kDebugMode && _debugPuzzleInfo.isNotEmpty)
+                  if (UserInfo.isDebug && _debugPuzzleInfo.isNotEmpty)
                     Positioned(
                       top: 10, left: 10, right: 10,
                       child: Container(

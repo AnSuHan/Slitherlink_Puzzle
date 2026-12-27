@@ -560,7 +560,7 @@ class GameStateSquare extends State<GameSceneSquare> with WidgetsBindingObserver
                           ),
                         ),
                         // Debug: puzzle hash overlay
-                        if (kDebugMode && _debugPuzzleInfo.isNotEmpty)
+                        if (UserInfo.isDebug && _debugPuzzleInfo.isNotEmpty)
                           Positioned(
                             top: 10,
                             left: 10,

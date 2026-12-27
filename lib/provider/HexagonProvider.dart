@@ -176,7 +176,7 @@ class HexagonProvider with ChangeNotifier {
     // but lie outside the Column's hit-test bounds, making their right
     // edges untappable.
     const double hexR = HexagonBoxState.cellSize;
-    const double hexW = hexR * 1.732; // R·√3
+    final double hexW = hexR * sqrt(3); // R·√3 (HexagonBox 와 같은 값: 1.732 로 쓰면 행이 0.014px 넘친다)
     const double rowOverlapY = hexR / 2;
     final double rowLayoutWidth = (cols + 0.5) * hexW;
 

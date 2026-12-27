@@ -479,7 +479,7 @@ class GameStateTrihex extends State<GameSceneTrihex>
                             ),
                           ),
                   ),
-                  if (kDebugMode && _debugPuzzleInfo.isNotEmpty)
+                  if (UserInfo.isDebug && _debugPuzzleInfo.isNotEmpty)
                     Positioned(
                       top: 10,
                       left: 10,
